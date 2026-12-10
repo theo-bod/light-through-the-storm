@@ -1,0 +1,11 @@
+{
+  "hero": ["01-drone-side.jpg", "06-valley-haze-viaduct.jpg"],
+  "drone": ["01-drone-side.jpg", "07-wheat-golden-haze.jpg"],
+  "trackside": ["02-trackside-backlit-steam.jpg", "09-lowsun-through-trees.jpg"],
+  "bridge": ["10-viaduct-tiny-train.jpg", "03-viaduct-wide.jpg"],
+  "interior": ["04-carriage-interior.jpg"],
+  "tunnel": ["05-tunnel-exit.jpg", "06-valley-haze-viaduct.jpg"],
+  "sunset": ["02-trackside-backlit-steam.jpg", "06-valley-haze-viaduct.jpg"],
+  "dusk": ["08-dusk-lit-windows.jpg"],
+  "dusk-interior": ["08-dusk-lit-windows.jpg", "04-carriage-interior.jpg"]
+}

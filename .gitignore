@@ -1,0 +1,9 @@
+node_modules/
+dist/
+refs/
+.world-check/
+.shots/
+*.log
+
+*.mp4
+stills/

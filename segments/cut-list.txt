@@ -1,0 +1,14 @@
+sonnet-next-train.mp4: hard cuts between takes, and every take starts on a keyframe.
+
+00:00.000 - 00:07.500   frames 0-449   01-golden-hour-opening
+00:07.500 - 00:14.000   frames 450-839   02-window-seat
+00:14.000 - 00:21.000   frames 840-1259   03-bridge-over-the-valley
+00:21.000 - 00:27.500   frames 1260-1649   04-trackside
+00:27.500 - 00:35.000   frames 1650-2099   05-tunnel-exit
+00:35.000 - 00:41.000   frames 2100-2459   06-drone-chase
+00:41.000 - 00:47.000   frames 2460-2819   07-sunset-in-the-fields
+00:47.000 - 00:52.500   frames 2820-3149   08-dusk-window-seat
+00:52.500 - 01:00.000   frames 3150-3599   09-dusk-lights
+
+To leave takes out, delete their lines from clips.txt and run this inside this folder (nothing is re-encoded):
+  ffmpeg -f concat -safe 0 -i clips.txt -c copy ../trimmed.mp4

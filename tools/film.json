@@ -1,0 +1,17 @@
+{
+  "fps": 60,
+  "width": 1920,
+  "height": 1080,
+  "scale": 2,
+  "segments": [
+    { "name": "01-golden-hour-opening", "preset": "hero", "from": 0, "seconds": 7.5, "still": 1.2 },
+    { "name": "02-window-seat", "preset": "interior", "from": 0.5, "seconds": 6.5, "still": 2.0 },
+    { "name": "03-bridge-over-the-valley", "preset": "bridge", "from": 0.5, "seconds": 7, "still": 3.0, "horn": "viaduct" },
+    { "name": "04-trackside", "preset": "trackside", "passFrom": -4, "seconds": 6.5, "still": 4.0 },
+    { "name": "05-tunnel-exit", "preset": "tunnel", "from": 0.3, "seconds": 7.5, "still": 3.5 },
+    { "name": "06-drone-chase", "preset": "drone", "from": 1, "seconds": 6, "still": 2.0 },
+    { "name": "07-sunset-in-the-fields", "preset": "sunset", "from": 0.5, "seconds": 6, "still": 2.5 },
+    { "name": "08-dusk-window-seat", "preset": "dusk-interior", "from": 0.5, "seconds": 5.5, "still": 2.0, "options": { "time": 0.69 } },
+    { "name": "09-dusk-lights", "preset": "dusk", "passFrom": -4.5, "seconds": 7.5, "still": 4.5, "options": { "time": 0.74 } }
+  ]
+}
