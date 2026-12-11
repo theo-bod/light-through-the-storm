@@ -664,6 +664,7 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
 
   return {
     update, addChunk, removeChunk, group,
+    exportData: () => ({ treeArray, slotArray, slotChunkZ, chunkSlots, slotCap: SLOT_CAP, palettes: PALETTES }),
     /** The view-clearance rule in force (for tests). */
     clearance: () => ({ mode: clearB.value.x, offset: clearB.value.z, slope: clearA.value.z, height: clearA.value.w - clearB.value.w, x: clearA.value.x }),
     async readCounts() {

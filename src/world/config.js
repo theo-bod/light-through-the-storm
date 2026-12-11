@@ -1,7 +1,7 @@
 // World-wide constants shared by every system.
 import { deg } from '../core/math.js';
 
-export const SEED = 1927;
+export const SEED = 2026;
 export const CHUNK_LEN = 200;            // metres of line per streamed chunk
 export const ORIGIN_STEP = 1024;         // floating origin snaps by this; every world-space pattern must tile in a divisor of it
 export const START_Z = 1675;             // where the opening shot begins: the lake is already in view

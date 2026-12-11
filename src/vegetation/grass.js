@@ -13,6 +13,7 @@ import { BladeMaterial } from './shading.js';
 import { GRASS_CELLS } from './grass-textures.js';
 import * as shapes from './grass-geometry.js';
 import { terrainSampler } from './ground.js';
+import { createTrample } from '../drive/trample.js';
 import { CHUNK_LEN, GROUND_COLS, GROUND_ROWS, GROUND_ROW_STEP, GROUND_HALF_D, SUN_AZIMUTH } from '../world/config.js';
 
 const WINDOW = 8;
@@ -130,6 +131,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
   const originCells = RINGS.map(() => uniform(0));
   const density = uniform(1);
   const noise = texture(ctx.textures.noise);
+  const trample = createTrample(total);
 
   const reset = Fn(() => { atomicStore(counters.element(instanceIndex), uint(0)); })().compute(NB);
 
@@ -257,6 +259,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
                 // Crop: thick and thin places a few metres across. Turf: broad dry patches.
                 const dryPatch = noise.sample(renderXZ.div(64).add(vec2(0.81, 0.27))).level(0).g;
                 records.element(at.add(uint(3))).assign(vec4(gust, swellPhase, drifts, select(isWheat, thick, dryPatch)));
+                trample.record(uint(info.x).add(k), px, pz, h6);
               });
             });
           });
@@ -323,6 +326,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     world.x.addAssign(wind.uniforms.dir.x.mul(bend).sub(wind.uniforms.dir.y.mul(flutter)));
     world.z.addAssign(wind.uniforms.dir.y.mul(bend).add(wind.uniforms.dir.x.mul(flutter)));
     world.y.subAssign(bend.mul(bend).mul(0.55).div(max(H, 0.12)));
+    const pressed = trample.bend(world, base, turn(local), offsetU.add(instanceIndex), t);
 
     // Turn ribbons and cards to the camera, never letting a blade fall below about one pixel.
     const toCam = cameraPosition.sub(world).toVar();
@@ -420,7 +424,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     const inCrop = type === WHEAT ? mix(smoothstep(0.3, 0.92, up01).mul(0.84).add(0.16), float(0.86), melt)
       : mix(smoothstep(0.05, 0.7, up01).mul(0.62).add(0.38), float(1), melt);
     vDeep.assign(mix(mix(inCrop.mul(0.4).add(0.66), inCrop, against), float(1), sunU.lamps));
-    vColor.assign(colour);
+    vColor.assign(trample.shade(colour, pressed));
     vMelt.assign(melt);
 
     // Light like a standing crop: mostly from above, leaning to catch the low sun.
@@ -541,7 +545,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     scene.add(mesh);
   });
 
-  const passes = [reset, ringPass(0), ringPass(1), ringPass(2), finalize];
+  const passes = [trample.stamp, reset, ringPass(0), ringPass(1), ringPass(2), finalize];
 
   // ------------------------------------------------------------------ per frame
   const matrix = new THREE.Matrix4();
@@ -557,6 +561,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
     frustum.planes.forEach((p, i) => planes.array[i].set(p.normal.x, p.normal.y, p.normal.z, p.constant));
     camPosC.value.copy(camera.position);
+    trample.sync(frame);
     const cz = frame.cameraTrue.z;
     camGroundC.value = world.terrain.height(frame.cameraTrue.x, cz, false);
     zShift.value = ((frame.originZ % CHUNK_LEN) + CHUNK_LEN) % CHUNK_LEN;

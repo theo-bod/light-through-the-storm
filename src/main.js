@@ -25,6 +25,7 @@ import { createControls } from './ui/controls.js';
 import { createHud } from './ui/hud.js';
 import { createLoader } from './ui/loader.js';
 import { createFilm } from './capture/film.js';
+import { createDrive } from './drive/drive.js';
 import { clamp } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -152,20 +153,22 @@ async function boot() {
   };
 
   let controls = null;
+  const drive = await createDrive({ scene, camera, world, consist, origin, streamer, cameraman, state, modules, params, tod,
+    onLeave: () => { cameraman.select(camContext(), 'drone'); state.jumped = true; } });
 
   function step(dt) {
     state.time += dt;
     const throttle = controls?.throttle ?? 0;
     if (throttle) state.speed = clamp(state.speed + throttle * 7.5 * dt, 0, MAX_SPEED);
 
-    cameraman.update(camContext(), dt);
+    if (!drive.active) cameraman.update(camContext(), dt);
     state.sFront += state.speed * dt;
     consist.update(state.sFront, state.time, state.speed);
     const trainZ = consist.vehicles[0].position.z;
-    origin.update(trainZ);
+    if (drive.active) drive.update(dt, trainZ); else origin.update(trainZ);
 
     tod.update(dt);
-    const cameraMoved = cameraman.frame(camContext(), dt, origin.z);
+    const cameraMoved = drive.active ? drive.frame(dt, origin.z) : cameraman.frame(camContext(), dt, origin.z);
     if (cameraMoved) lighting.cameraChanged();
     const cameraTrue = cameraman.truePosition;
     const inside = shots.insideTunnel(cameraTrue);
@@ -173,7 +176,7 @@ async function boot() {
     // A new day begins in the dark of a tunnel, so the train bursts out into gold again.
     if (tod.wantsNewDay && inside > 0.9) { tod.newDay(); state.envDirty = true; }
     atmosphere.apply(tod.params);
-    const base = track.Y(trainZ) - 33;
+    const base = track.Y(drive.active ? drive.z : trainZ) - 33;
     state.valleyBase = state.valleyBase === null || state.jumped ? base : state.valleyBase + (base - state.valleyBase) * (1 - Math.exp(-dt * 0.4));
     atmosphere.uniforms.valleyBase.value = state.valleyBase;
     atmosphere.uniforms.hazeScale.value = 1 - inside * 0.9;

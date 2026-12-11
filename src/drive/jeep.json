@@ -1,0 +1,291 @@
+{
+ "file": "jeep.glb",
+ "units": "m",
+ "up": "+Y",
+ "front": "+Z",
+ "left": "+X",
+ "source": "Willys MB, modelled from the War Department manual TM 9-803 (1944)",
+ "wheelbase": 2.032,
+ "track": 1.245,
+ "wheel_radius": 0.358,
+ "wheel_width": 0.1696,
+ "wheels": {
+  "FL": [
+   0.6223,
+   0.358,
+   1.016
+  ],
+  "FR": [
+   -0.6223,
+   0.358,
+   1.016
+  ],
+  "RL": [
+   0.6223,
+   0.358,
+   -1.016
+  ],
+  "RR": [
+   -0.6223,
+   0.358,
+   -1.016
+  ]
+ },
+ "wheels_expected": {
+  "FL": [
+   0.6223,
+   0.358,
+   1.016
+  ],
+  "FR": [
+   -0.6223,
+   0.358,
+   1.016
+  ],
+  "RL": [
+   0.6223,
+   0.358,
+   -1.016
+  ],
+  "RR": [
+   -0.6223,
+   0.358,
+   -1.016
+  ]
+ },
+ "wheel_axle": "each Wheel_* node: origin at the wheel centre, axle along its local +X, identity rotation; its child Wheel_*_mesh holds the shared mesh (turned 180 deg about Y on the right side), so the same spin angle about local X rolls all four the same way",
+ "steering": {
+  "node": "SteeringWheel",
+  "hub": [
+   0.31,
+   1.14,
+   -0.12
+  ],
+  "axis": [
+   0.0,
+   0.7431,
+   -0.6691
+  ],
+  "lock_to_lock_turns": 2.0,
+  "how": "the node has identity rotation and its origin at the hub: node.quaternion.setFromAxisAngle(axis, angle)"
+ },
+ "driver_eye": [
+  0.31,
+  1.45,
+  -0.55
+ ],
+ "spare": {
+  "node": "Spare (child of Body)",
+  "centre": [
+   -0.17,
+   0.84,
+   -1.765
+  ],
+  "outer_face": "-Z (rear)"
+ },
+ "headlights": {
+  "L": [
+   0.4,
+   0.91,
+   1.239
+  ],
+  "R": [
+   -0.4,
+   0.91,
+   1.239
+  ]
+ },
+ "taillights": {
+  "L": [
+   0.67,
+   0.6,
+   -1.6768
+  ],
+  "R": [
+   -0.67,
+   0.6,
+   -1.6768
+  ]
+ },
+ "hood_hinge": [
+  0.0,
+  1.065,
+  0.29
+ ],
+ "bounds": {
+  "min": [
+   -0.787,
+   0.0002,
+   -1.86
+  ],
+  "max": [
+   0.82,
+   1.65,
+   1.5632
+  ]
+ },
+ "tyre_bottom_y": {
+  "FL": 0.0002,
+  "FR": 0.0002,
+  "RL": 0.0002,
+  "RR": 0.0002
+ },
+ "triangles": {
+  "Body": 99993,
+  "SteeringWheel": 3960,
+  "Wheel": 8999,
+  "total": 148948,
+  "unique": 112952
+ },
+ "triangles_full_model": 2980135,
+ "bytes": 2537820,
+ "nodes": [
+  "Body",
+  "SteeringWheel",
+  "Wheel_FL",
+  "Wheel_FR",
+  "Wheel_RL",
+  "Wheel_RR"
+ ],
+ "meshes": [
+  "Wheel",
+  "Body",
+  "SteeringWheel"
+ ],
+ "materials": {
+  "Metal_Dark": {
+   "rgb": [
+    0.0245,
+    0.0245,
+    0.0245
+   ],
+   "metallic": 1.0,
+   "roughness": 0.5,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Paint_Chassis": {
+   "rgb": [
+    0.0684,
+    0.0783,
+    0.0272
+   ],
+   "metallic": 0.0,
+   "roughness": 0.6,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Rubber": {
+   "rgb": [
+    0.0023,
+    0.0023,
+    0.0023
+   ],
+   "metallic": 0.0,
+   "roughness": 0.85,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Canvas": {
+   "rgb": [
+    0.0637,
+    0.0593,
+    0.0331
+   ],
+   "metallic": 0.0,
+   "roughness": 0.95,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Decal_White": {
+   "rgb": [
+    0.7106,
+    0.6921,
+    0.6038
+   ],
+   "metallic": 0.0,
+   "roughness": 0.7,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Gauge_Face": {
+   "rgb": [
+    0.7106,
+    0.6921,
+    0.6038
+   ],
+   "metallic": 0.0,
+   "roughness": 0.4,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Glass": {
+   "rgb": [
+    0.8276,
+    0.89,
+    0.89
+   ],
+   "metallic": 0.0,
+   "roughness": 0.02,
+   "alpha": 0.25,
+   "alphaMode": "BLEND"
+  },
+  "Lamp_Chrome": {
+   "rgb": [
+    0.8276,
+    0.8276,
+    0.8276
+   ],
+   "metallic": 1.0,
+   "roughness": 0.06,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Lamp_Lens": {
+   "rgb": [
+    0.89,
+    0.89,
+    0.8276
+   ],
+   "metallic": 0.0,
+   "roughness": 0.02,
+   "alpha": 0.4,
+   "alphaMode": "BLEND"
+  },
+  "Lamp_Red": {
+   "rgb": [
+    0.3801,
+    0.0023,
+    0.0015
+   ],
+   "metallic": 0.0,
+   "roughness": 0.05,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Metal_Bare": {
+   "rgb": [
+    0.2633,
+    0.2633,
+    0.2633
+   ],
+   "metallic": 1.0,
+   "roughness": 0.35,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  },
+  "Paint": {
+   "rgb": [
+    0.0684,
+    0.0783,
+    0.0272
+   ],
+   "metallic": 0.0,
+   "roughness": 0.6,
+   "alpha": 1.0,
+   "alphaMode": "OPAQUE"
+  }
+ },
+ "compression": "none (no Draco, no meshopt): GLTFLoader reads it with no decoder",
+ "texcoords": "none (plain colours, no textures)"
+}
