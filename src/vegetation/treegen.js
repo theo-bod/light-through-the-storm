@@ -59,7 +59,9 @@ function emitTube(geo, tube, sides, bark, atlas) {
     for (let k = 0; k <= sides; k++) {
       const ang = (k / sides) * Math.PI * 2;
       const dir = V().addScaledVector(frame, Math.cos(ang)).addScaledVector(side, Math.sin(ang));
-      const p = V().copy(pts[i]).addScaledVector(dir, radii[i]);
+      const oldWood=bark.strip===BARK.OAK&&radii[0]>.085;
+      const flutes=oldWood?(.045*Math.cos(5*ang+length*.33)+.025*Math.sin(3*ang-length*.65)+.097*Math.cos(7*ang)*Math.exp(-length*1.7)):0;
+      const p=V().copy(pts[i]).addScaledVector(dir,radii[i]*(1+flutes));
       let u, v;
       if (atlas) {
         u = rect[0] + (rect[2] - rect[0]) * (k / sides) * 0.5;
@@ -68,7 +70,12 @@ function emitTube(geo, tube, sides, bark, atlas) {
         u = (tube.strip ?? bark.strip) * 0.25 + (k / sides) * 0.25;
         v = length / vSpan;
       }
-      ring.push(geo.vert(p, dir, u, v, [ao, 0, 0, 1], col));
+      // A second set of metre coordinates leaves the atlas UVs available for the far views.
+      const useScan=!atlas && (bark.strip===BARK.OAK || bark.strip===BARK.BIRCH);
+      const wraps=Math.max(1,Math.round(radii[Math.min(2,radii.length-1)]*6.28));
+      const U=useScan?2+wraps*k/sides+.025*Math.sin(length*2.7+ang*3):0;
+      const T=length*(tube.level===0?.89:1.12)+pts[0].y*.451;
+      ring.push(geo.vert(p,dir,u,v,[ao,U,T,1],col));
     }
     rings.push(ring);
   }
@@ -85,10 +92,10 @@ function emitTube(geo, tube, sides, bark, atlas) {
 function crownNormal(p, crown, clumpC, faceN, out = V()) {
   _a.set((p.x - crown.c.x) / crown.r.x, (p.y - crown.c.y) / crown.r.y, (p.z - crown.c.z) / crown.r.z).normalize();
   out.copy(_a).multiplyScalar(crown.outer ?? 0.62);
-  if (clumpC) { _b.copy(p).sub(clumpC).normalize(); out.addScaledVector(_b, 0.5); }
+  if (clumpC) { _b.copy(p).sub(clumpC).normalize(); out.addScaledVector(_b,.635); }
   _n.copy(faceN);
   if (_n.dot(out) < 0) _n.negate();
-  out.addScaledVector(_n, 0.22);
+  out.addScaledVector(_n,.174);
   out.y += 0.12;
   return out.normalize();
 }
@@ -342,16 +349,78 @@ class Grower {
 const BARK = { OAK: 0, PINE: 1, BIRCH: 2, SPRUCE: 3 };
 const solid = (r, g, b) => () => [r, g, b];
 
+function fieldOak(seed) {
+  const g=new Grower(seed), crown={c:V(.38,7.44,0),r:V(7.85,5.08,6.6)};
+  const wood=(points,level)=>{
+    const tube={pts:points.map(p=>V(p[0],p[1],p[2])),radii:points.map(p=>p[3]),level};
+    g.tubes.push(tube);return tube;
+  };
+  const trunk=wood([[0,-.37,0,.8],[-.015,.24,0,.61],[.015,.84,.05,.465],
+    [.03,1.42,.09,.435],[-.04,2.1,.13,.412],[-.12,2.52,.11,.4],[-.11,2.98,.09,.37],
+    [.18,3.54,.02,.33],[.71,4.14,.11,.30],[.88,4.91,.37,.264],
+    [.77,5.53,.39,.22],[.32,6.16,.5,.18],[.19,7.1,.48,.12],[.44,8.52,.23,.053]],0);
+  for(let i=0;i<9;i++){
+    const a=2.4*i,r=g.range(1.05,1.92);
+    wood([[0,.87,0,.23],[.55*Math.cos(a),.25,.55*Math.sin(a),.22],
+      [r*Math.cos(a),-.13,r*Math.sin(a),.055]],1);
+  }
+  const sprays=(p,rad,fill)=>{
+    g.clump(p,rad,{crown,count:Math.round((fill?26:15)*rad),size:fill?.708:.51,
+      cells:fill?[LEAF.OAK_A,LEAF.DENSE,LEAF.OAK_B]:[LEAF.OAK_A,LEAF.OAK_B],
+      flat:g.range(.58,.93),upBias:.16,midCount:fill?8:4,midSize:1.43});
+  };
+  // Attachment, azimuth, reach, rise, initial radius and downward sweep.
+  for(const [j,a,r,h,w,sag] of [[5,3.21,6.56,2.72,.256,.51],[6,.32,6.52,2.65,.222,.64],
+    [7,1.73,5.5,2.82,.198,.5],[8,4.97,5.18,2.05,.192,.63],
+    [8,2.45,6.52,3.44,.18,.46],[8,3.74,6.1,3.24,.211,.58],
+    [9,5.88,5.83,3.18,.178,.53],[10,1.19,4.07,3.15,.167,.68],
+    [11,4.49,3.45,3.72,.14,.38],[11,2.94,2.97,3.91,.135,.36],
+    [12,.67,2.31,3.49,.112,.29],[12,2.17,1.42,3.57,.097,.15]]){
+    const base=trunk.pts[j],coords=[], turn=g.range(-.47,.47);
+    for(let k=0;k<=9;k++){
+      const f=k/9,az=a+turn*f+g.range(-.05,.05);
+      coords.push([base.x+Math.cos(az)*r*f*1.14,base.y+h*f*.83-sag*Math.sin(Math.PI*f)+
+        (k?g.range(-.23,.23):0),base.z+Math.sin(az)*r*f,w*(1-.89*f)]);
+    }
+    const arm=wood(coords,1);
+    for(let i=0;i<8;i++){
+      const root=g.pointOn(arm,.22+.105*i),az=a+(i%2?1:-1)*g.range(.54,1.7);
+      const b=g.limb(root,V(Math.cos(az),g.range(.06,1.54),Math.sin(az)),
+        g.range(1.58,2.83)*(1-.035*i),w*(.49-.045*i),.014,
+        {segments:6,strength:.11,wander:.33,level:i<4?1:2});
+      const tip=b.pts[6];
+      if(i>1||j>7)sprays(tip,g.range(.75,1.15),true);
+      for(let m=0;m<3;m++){
+        const d=az+(m%2?1:-1)*g.range(.8,2.63);
+        const twig=g.limb(b.pts[3+m],V(Math.cos(d),g.range(j<8?.23:-.42,1.24),Math.sin(d)),
+          g.range(.69,1.49),.022,.004,{segments:4,strength:.12,wander:.41,level:2});
+        sprays(twig.pts[4],g.range(.53,.96),false);
+        if(j<8 && m===0)twig.radii[0]=.035;
+      }
+    }
+    sprays(arm.pts[9],1.22,true);
+  }
+  return {g,crown,bark:{strip:BARK.OAK,color:solid(.093,.075,.05),ao:y=>y<2.8?.84:.52}};
+}
 function growOak(seed, variant) {
   const g = new Grower(seed);
   const broad = variant === 0;
-  const crown = { c: V(0, broad ? 7.3 : 8.3, 0), r: broad ? V(6.1, 4.9, 5.9) : V(4.6, 6.1, 4.6) };
-  const forkY = broad ? 2.5 : 2.9;
+  const crown = { c: V(0, broad ? 7.3 : 8.3, 0), r: broad ? V(7.5,4.6,6.6) : V(6.3,5.1,5.95) };
+  const forkY = broad ? 3.75 : 4.25;
   const lean = V(g.range(-0.12, 0.12), 0, g.range(-0.12, 0.12));
-  const trunk = g.limb(V(0, 0, 0), V(lean.x, 1, lean.z), forkY, broad ? 0.45 : 0.37, broad ? 0.34 : 0.3, { segments: 4, strength: 0.4, wander: 0.05, level: 0 });
-  trunk.radii[0] *= 1.55; trunk.radii[1] *= 1.06;
+  const trunk = g.limb(V(0, 0, 0), V(lean.x, 1, lean.z), forkY, broad ? 0.45 : 0.37, broad ? 0.34 : 0.3, { segments: 10, strength: .17, wander: .092, level: 0 });
+  trunk.radii[0]*=1.62; trunk.radii[1]*=1.21; trunk.radii[2]*=1.085;
+  for(let k=0;k<8;k++){
+    const a=2.39996*k+g.range(-.21,.21),r=g.range(.81,1.63);
+    const radial=V(Math.cos(a),0,Math.sin(a));
+    const foot=g.pointOn(trunk,g.range(.12,.225)).addScaledVector(radial,.253);
+    const bend=radial.clone().multiplyScalar(.56).add(V(0,.35,0));
+    const end=radial.clone().multiplyScalar(r).add(V(0,-.12,0));
+    const elbow=bend.clone().lerp(end,.46).addScaledVector(g.unit(),.105);
+    g.tubes.push({pts:[foot,bend,elbow,end],radii:[.177,.195,.114,.019],level:2});
+  }
   const top = trunk.pts[trunk.pts.length - 1];
-  const limbs = broad ? 7 : 6;
+  const limbs = broad ? 10 : 9;
   const centres = [];
   const clampInside = (p) => {
     const d = V((p.x - crown.c.x) / crown.r.x, (p.y - crown.c.y) / crown.r.y, (p.z - crown.c.z) / crown.r.z);
@@ -362,24 +431,49 @@ function growOak(seed, variant) {
   const a0 = g.range(0, 6.28);
   for (let i = 0; i < limbs; i++) {
     const az = a0 + i * 2.39996 + g.range(-0.3, 0.3);
-    const el = broad ? g.range(0.14, 0.95) : g.range(0.45, 1.15);
+    const el = broad ? g.range(.025,.88) : g.range(.21,1.05);
     const dir = V(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
-    const start = g.pointOn(trunk, g.range(0.78, 1));
-    const len = broad ? g.range(3.6, 5.4) : g.range(3.0, 4.6);
-    const limb = g.limb(start, dir, len, 0.2, 0.07, { segments: 4, strength: 0.16, wander: 0.2, level: 1 });
-    centres.push(clampInside(limb.pts[limb.pts.length - 1].clone()));
+    const start=g.pointOn(trunk,Math.min(1,.585+.419*i/(limbs-1)+g.range(-.032,.044)));
+    const len = broad ? g.range(4.2,6.45) : g.range(3.7,5.66);
+    const limb = g.limb(start, dir, len, g.range(.12,.21), .044, { segments: 7, strength: .097, wander: .265, level: 1 });
+    const distal=limb.pts[limb.pts.length-1];
+    centres.push(clampInside(distal.clone()));
+    const forkRand=mulberry32(seed+1003*i+414);
+    for(let b=0;b<4;b++){
+      const origin=limb.pts[5+b%3],out=distal.clone().sub(limb.pts[5]).normalize();
+      const p=V(forkRand()-.5,.81*forkRand(),forkRand()-.5).addScaledVector(out,.66).normalize();
+      const reach=.68+forkRand()*.98;
+      const pts=[origin.clone()];
+      for(let f=1;f<=4;f++){
+        p.add(V(.26*(forkRand()-.5),.09,.26*(forkRand()-.5))).normalize();
+        pts.push(pts[f-1].clone().addScaledVector(p,reach/4));
+      }
+      g.tubes.push({pts,radii:[.046,.029,.019,.012,.004],level:2});
+      const save=g.rand;g.rand=forkRand;
+      g.clump(pts[4],.61,{count:9,size:.54,crown,cells:[LEAF.OAK_A,LEAF.OAK_B],flat:.72,midCount:2,midSize:1.55});
+      g.rand=save;
+    }
     for (let k = 0; k < 3; k++) {
       const t = 0.42 + k * 0.24 + g.range(-0.08, 0.08);
       const from = g.pointOn(limb, Math.min(1, t));
       const d2 = V().copy(dir).addScaledVector(g.unit(), 0.8).addScaledVector(UP, 0.35).normalize();
       const sub = g.limb(from, d2, g.range(1.4, 2.4), g.radiusOn(limb, Math.min(1, t)) * 0.66, 0.025, { segments: 3, strength: 0.18, wander: 0.22, level: 2 });
-      centres.push(clampInside(sub.pts[sub.pts.length - 1].clone()));
+      const tip=sub.pts[sub.pts.length-1];
+      centres.push(clampInside(tip.clone()));
+      for(let j=0;j<3;j++){
+        const toe=g.pointOn(sub,.51+j*.205);
+        const dir3=d2.clone().addScaledVector(g.unit(),1.18).addScaledVector(UP,.13);
+        const twig=g.limb(toe,dir3,g.range(.53,1.33),.027,.005,{segments:4,strength:.09,wander:.29,level:3});
+        const centre=twig.pts[4];
+        if(centre.y>3.32 && g.rand()<.68)g.clump(centre,.52,{
+          count:5,size:g.range(.36,.63),crown,cells:[LEAF.OAK_A,LEAF.OAK_B,LEAF.BEECH],midCount:1,midSize:1.75,flat:.73});
+      }
     }
   }
   const leader = g.limb(top, V(g.range(-0.2, 0.2), 1, g.range(-0.2, 0.2)), broad ? 5.2 : 7.6, 0.25, 0.05, { segments: 5, strength: 0.25, wander: 0.14, level: 1 });
   centres.push(clampInside(leader.pts[5].clone()), clampInside(leader.pts[3].clone().add(V(g.range(-1.5, 1.5), 0.4, g.range(-1.5, 1.5)))));
   // A shell of masses over the whole crown, reaching low, so it reads as one body with a few deep gaps.
-  const fill = broad ? 19 : 23;
+  const fill=broad?41:35;
   for (let i = 0; i < fill; i++) {
     const y = 0.96 - ((i + 0.5) / fill) * 1.7;
     const rr = Math.sqrt(Math.max(0, 1 - y * y));
@@ -391,11 +485,11 @@ function growOak(seed, variant) {
   for (const c of centres) {
     if (kept.some((k) => k.distanceTo(c) < 1.0)) continue;
     kept.push(c);
-    const r = g.range(1.08, 1.6) * (broad ? 1.03 : 0.95);
+    const r=g.range(.92,1.62)*(broad?1.06:.91);
     g.clump(c, r, {
-      count: Math.round(14 * (r / 1.25)), size: broad ? 1.16 : 1.06, crown,
+      count:Math.round(23*r/1.25),size:broad?.89:.83,crown,flat:g.range(.61,1.08),upBias:.19,
       cells: broad ? [LEAF.OAK_A, LEAF.OAK_A, LEAF.OAK_B] : [LEAF.BEECH, LEAF.BEECH, LEAF.OAK_B],
-      midCount: 5, midSize: 1.46, midCells: broad ? [LEAF.OAK_A, LEAF.DENSE, LEAF.OAK_B] : [LEAF.BEECH, LEAF.DENSE],
+      midCount: 13, midSize: 1.16, midCells: broad ? [LEAF.OAK_A, LEAF.DENSE, LEAF.OAK_B] : [LEAF.BEECH, LEAF.DENSE],
     });
   }
   // Shaded heart of the crown, so the sky only shows through at the ragged edge.
@@ -604,10 +698,10 @@ function growBush(seed, variant) {
     const f = (i + 0.5) / n;
     const az = i * 2.39996 + g.range(-0.4, 0.4);
     const rr = Math.sqrt(f) * R * g.range(0.62, 0.86);
-    const y = Math.max(0.38, H * (0.88 - 0.62 * f) * g.range(0.82, 1.12));
+    const y=Math.max(.31,H*(.88-.62*f)*g.range(.61,1.31));
     const c = V(Math.cos(az) * rr, y, Math.sin(az) * rr);
     g.clump(c, g.range(0.5, 0.78), {
-      count: 13, size: low ? 0.72 : 0.64, crown, flat: 0.85,
+      count:19,size:low?.49:.47,crown,flat:.91,
       cells: low ? [LEAF.BRACKEN, LEAF.BRACKEN, LEAF.BUSH_B] : [LEAF.BUSH_A, LEAF.BUSH_A, LEAF.BUSH_B],
       midCount: 2, midSize: 1.85,
     });
@@ -621,7 +715,7 @@ export const PROTOS = [
   { name: 'spruceB', grow: () => growSpruce(927, 1) },
   { name: 'pineA', grow: () => growPine(451, 0) },
   { name: 'pineB', grow: () => growPine(188, 1) },
-  { name: 'oak', grow: () => growOak(73, 0) },
+  { name: 'oak', grow: () => fieldOak(317) },
   { name: 'beech', grow: () => growOak(1204, 1) },
   { name: 'poplar', grow: () => growPoplar(52) },
   { name: 'birch', grow: () => growBirch(634) },
@@ -629,7 +723,7 @@ export const PROTOS = [
   { name: 'bracken', grow: () => growBush(266, 1) },
 ];
 
-const SIDES = (level, radius) => (level === 0 ? 10 : level === 1 ? 6 : radius > 0.05 ? 4 : 3);
+const SIDES = (level, radius) => (level === 0 ? 20 : level === 1 ? 9 : radius > 0.05 ? 4 : 3);
 
 export function buildPrototype(proto) {
   const { g, crown, bark, conifer } = proto.grow();

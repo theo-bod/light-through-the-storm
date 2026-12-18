@@ -99,7 +99,7 @@ export function createTrample(total) {
   })().compute(K * K);
 
   // ---- per clump, in the grass's culling pass: how far and which way its tracks lay it over
-  function record(index, px, pz, rnd) {
+  function leanAt(px, pz) {
     const fx = px.div(CELL).sub(0.5).toVar(), fz = pz.div(CELL).sub(0.5).toVar();
     const x0 = floor(fx).toVar(), z0 = floor(fz).toVar();
     const wx = fx.sub(x0).toVar(), wz = fz.sub(z0).toVar();
@@ -112,6 +112,9 @@ export function createTrample(total) {
       const weight = (dx ? wx : wx.oneMinus()).mul(dz ? wz : wz.oneMinus());
       lean.addAssign(c.yz.mul(select(c.w.equal(check), press.mul(weight), float(0))));
     }
+    return lean;
+  }
+  function record(index, px, pz, rnd, lean=leanAt(px,pz)) {
     // each clump lies a little its own way
     const turn = fract(rnd.mul(13.7)).sub(0.5).mul(0.7);
     const cs = cos(turn).toVar(), sn = sin(turn).toVar();
@@ -187,5 +190,5 @@ export function createTrample(total) {
     body.value.set(was.dx, was.dz, T.on && !T.air ? 1 : 0, T.on && !T.air && down ? 1 : 0);
   }
 
-  return { stamp, record, bend, shade, sync };
+  return { stamp, leanAt, record, bend, shade, sync };
 }

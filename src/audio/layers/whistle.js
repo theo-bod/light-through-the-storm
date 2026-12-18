@@ -225,11 +225,11 @@ export function createWhistle(graph, { world, consist, random, record }) {
     relate(S.listener, anchor.x, anchor.y, anchor.z, rel);
     if (voices.length) {
       // A whistle carries: it never fades to nothing, it only grows softer and rounder with distance.
-      let gain = S.interior ? 0.62 : 0.2 + 0.52 * attenuate(rel.d, 75, 1.1);
+      let gain = S.interior ? 0.62 : 0.61 * attenuate(rel.d, 68, 1.5);
       gain *= 0.5 + 0.5 * S.hidden[0];
       ramp(dry.gain, gain, S.now, S.tau);
       ramp(tone.frequency, S.interior ? 5000 : Math.max(2100, Math.min(6200, airCutoff(rel.d, rel.front, 130, 2100) * 0.5)), S.now, S.tau);
-      ramp(pan.pan, rel.pan * (S.interior ? 0.3 : 0.75), S.now, S.tau);
+      ramp(pan.pan, rel.pan * (S.interior ? .3 : 1), S.now, S.tau);
       const L = S.listener;
       const f = consist.vehicles[0].forward;
       const factor = S.interior ? 1 : dopplerFactor(-((f.x * S.v - L.vx) * rel.ux + (f.y * S.v - L.vy) * rel.uy + (f.z * S.v - L.vz) * rel.uz));

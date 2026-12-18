@@ -1,3 +1,5 @@
+import {knobs} from '../look.js';
+import {laneLight,plantLight,laneOrigin} from '../render/lane.js';
 // Wheat, grass and wildflowers around the camera. A sliding window of the chunks' ground data sits in
 // storage buffers; each frame a compute pass walks three rings of world-fixed candidate cells, reads the
 // crop masks under each, and appends the survivors to indirect draw lists. Placement depends only on
@@ -9,7 +11,10 @@ import {
   cameraPosition, positionWorld, normalize, dot, length, min, max, mix, smoothstep, fract, floor, sin, cos,
   select, clamp, pow, step, fwidth, texture, cross, hash, abs, bool,
 } from 'three/tsl';
+import {headlights} from '../render/lamps.js';
 import { BladeMaterial } from './shading.js';
+import { groundMask, maskCentre } from './crop-shadow.js';
+import { textureStore, uvec2 } from 'three/tsl';
 import { GRASS_CELLS } from './grass-textures.js';
 import * as shapes from './grass-geometry.js';
 import { terrainSampler } from './ground.js';
@@ -20,10 +25,13 @@ const WINDOW = 8;
 const TEXELS = GROUND_COLS * GROUND_ROWS;
 
 // Candidate lattices. Spacings divide 1024 m, so cell identities survive floating-origin shifts.
+const nearEnd = (window.jeepProfile==='phone')?Math.min(30,60):60;
+const fastField=(globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true);
+const nearGrid = fastField?164:2 * (Math.ceil((nearEnd+30)/.32)+2);
 const RINGS = [
-  { spacing: 0.32, grid: 116, inner: [0, 0], outer: [13, 17.5] },
-  { spacing: 0.64, grid: 168, inner: [13, 17.5], outer: [43, 52] },
-  { spacing: 1.28, grid: 220, inner: [43, 52], outer: [108, 138] },
+  { spacing: 0.32, grid: nearGrid, inner: [0, 0], outer: fastField?[12,22]:[nearEnd+5, nearEnd+21] },
+  { spacing: 0.64, grid: fastField?172:424, inner: fastField?[12,22]:[nearEnd+5, nearEnd+21], outer: fastField?[34,52]:[86,124] },
+  { spacing: 1.28, grid: fastField?304:476, inner: fastField?[34,52]:[86,124], outer: fastField?[126,186]:[202,292] },
 ];
 const WHEAT = 0, GRASS = 1, FLOWER = 2;
 
@@ -109,9 +117,9 @@ export function createGrassSystem(ctx, { atlas, wind }) {
   // ------------------------------------------------------------------ draw lists
   // bucket: [type, ring, capacity]
   const BUCKETS = [
-    { key: 'wheat0', type: WHEAT, ring: 0, cap: 7000 }, { key: 'grass0', type: GRASS, ring: 0, cap: 7000 }, { key: 'flower0', type: FLOWER, ring: 0, cap: 1200 },
-    { key: 'wheat1', type: WHEAT, ring: 1, cap: 9000 }, { key: 'grass1', type: GRASS, ring: 1, cap: 9000 }, { key: 'flower1', type: FLOWER, ring: 1, cap: 2400 },
-    { key: 'wheat2', type: WHEAT, ring: 2, cap: 9000 }, { key: 'grass2', type: GRASS, ring: 2, cap: 9000 },
+    { key: 'wheat0', type: WHEAT, ring: 0, cap: 76000 }, { key: 'grass0', type: GRASS, ring: 0, cap: 76000 }, { key: 'flower0', type: FLOWER, ring: 0, cap: 18000 },
+    { key: 'wheat1', type: WHEAT, ring: 1, cap: 27000 }, { key: 'grass1', type: GRASS, ring: 1, cap: 27000 }, { key: 'flower1', type: FLOWER, ring: 1, cap: 2400 },
+    { key: 'wheat2', type: WHEAT, ring: 2, cap: 44000 }, { key: 'grass2', type: GRASS, ring: 2, cap: 44000 },
   ];
   const offsets = [];
   let total = 0;
@@ -133,10 +141,29 @@ export function createGrassSystem(ctx, { atlas, wind }) {
   const noise = texture(ctx.textures.noise);
   const trample = createTrample(total);
 
+  // Before view culling, capture all clumps, including those outside the frame.
+  const roots = attributeArray(nearGrid*nearGrid,'vec4');
+  const sidePx=fastField?384:1536;
+  const paintMask = Fn(()=>{
+    const ix=instanceIndex.mod(uint(sidePx)), iz=instanceIndex.div(uint(sidePx));
+    const q=vec2(float(ix),float(iz)).add(.5).div(fastField?4:8).sub(fastField?48:96).toVar();
+    const cell=floor(q).add(nearGrid/2);
+    const index=uint(cell.y).mul(uint(nearGrid)).add(uint(cell.x)).toVar();
+    const cover=float(0).toVar(), top=float(0).toVar();
+    for(let dz=-1;dz<=1;++dz) for(let dx=-1;dx<=1;++dx) {
+      const row=roots.element(index.add(uint(nearGrid+dz*nearGrid+dx+1)).sub(uint(nearGrid+1))).toVar();
+      const d=q.sub(row.xy);
+      const weight=smoothstep(.04, .98, dot(d,d)).oneMinus().mul(row.w);
+      cover.addAssign(weight);
+      top.assign(max(top,row.z.mul(weight)));
+    }
+    textureStore(groundMask,uvec2(ix,iz),vec4(cover.saturate(),top.saturate(),0,1));
+  })().compute(sidePx*sidePx);
   const reset = Fn(() => { atomicStore(counters.element(instanceIndex), uint(0)); })().compute(NB);
 
   const ringPass = (r) => Fn(() => {
     const ring = RINGS[r];
+    if(r===0) roots.element(instanceIndex).assign(vec4(0));
     const N = uint(ring.grid);
     const half = float(ring.grid / 2);
     const gx = float(instanceIndex.mod(N)).sub(half).add(snaps[r].x).toVar();
@@ -148,9 +175,14 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     const flat = length(vec2(px.sub(camPosC.x), pz.sub(camPosC.z))).toVar();
     const dist = length(vec2(flat, max(camPosC.y.sub(camGroundC).sub(2.5), 0))).toVar();
     // Rings hand over to each other by thinning stochastically across the overlap.
-    const fadeIn = ring.inner[1] > 0 ? smoothstep(ring.inner[0], ring.inner[1], dist) : float(1);
-    const fadeOut = smoothstep(ring.outer[0], ring.outer[1], dist).oneMinus();
-    If(h3.lessThan(fadeIn.mul(fadeOut).mul(density)), () => {
+    const driftUV=vec2(px,pz.add(laneOrigin));
+    const handoff=dist.add(noise.sample(driftUV.div(61)).level(0).r.sub(.5).mul(8)).add(h2.sub(.5).mul(2)).toVar();
+    const fadeIn = ring.inner[1] > 0 ? smoothstep(ring.inner[0], ring.inner[1], handoff) : float(1);
+    const fadeOut = smoothstep(ring.outer[0], ring.outer[1], handoff).oneMinus();
+    // A clump eases into the canopy at its own fixed threshold.
+    const chance = fadeIn.mul(fadeOut).mul(density);
+    const growth = smoothstep(-.16, .16, chance.sub(h3.mul(.68).add(.16))).toVar();
+    If(growth.greaterThan(.001), () => {
       const chunkF = pz.add(zShift).div(CHUNK_LEN).toVar();
       const ci = floor(chunkF).toVar();
       const chunk = int(ci).add(chunkBase).toVar();
@@ -191,8 +223,25 @@ export function createGrassSystem(ctx, { atlas, wind }) {
           const creeping = smoothstep(3.55, 3.8, abs(lateral)).mul(smoothstep(4.4, 5.1, abs(lateral)).oneMinus())
             .mul(smoothstep(0.42, 0.7, noise.sample(vec2(px, pz).div(8).add(vec2(0.29, 0.41))).level(0).g));
           const grassShare = max(ground.z, creeping.mul(0.5)).toVar();
-          const isWheat = h4.lessThan(wheatShare).toVar();
-          const isGrass = isWheat.not().and(h4.lessThan(wheatShare.add(grassShare))).toVar();
+          const laneZ=pz.add(float(chunkBase).mul(CHUNK_LEN)).add(zShift);
+          const shoulder=smoothstep(1545,1555,laneZ).mul(smoothstep(2100,2110,laneZ).oneMinus());
+          const bendAngle=laneZ.sub(1697).mul(.042);
+          const curve=sin(bendAngle);
+          const middle=float(68).add(curve.mul(curve).mul(curve).mul(3.46)).sub(sin(bendAngle.mul(1.75)).mul(.57));
+          const route=lateral.sub(middle).sub(sin(laneZ.mul(.191)).mul(.108)).sub(sin(laneZ.mul(.53)).mul(.049));
+          const edge=abs(route).add(noise.sample(vec2(px,laneZ).div(4)).level(0).g.sub(.5).mul(.51));
+          const trailBreak=noise.sample(vec2(route.mul(.87),laneZ.mul(.19))).level(0).r.sub(.5);
+          const wheelGap=abs(abs(route).sub(.685)).add(trailBreak.mul(.15));
+          const tyreLine=smoothstep(.247,.397,wheelGap).oneMinus().mul(trailBreak.mul(.14).add(1.025).clamp(.93,1));
+          const roadside=shoulder.mul(smoothstep(2.84,3.98,edge).oneMinus());
+          const sward=smoothstep(1.09,2.7,edge);
+          wheatShare.mulAssign(roadside.oneMinus());
+          grassShare.assign(mix(grassShare,tyreLine.mul(-.99).add(.987).max(0),roadside));
+          // Sparse edge of a standing field: broken straw scattered into the verge.
+          const fringe = smoothstep(.015,.23,wheatShare).mul(smoothstep(.26,.87,wheatShare).oneMinus());
+          const volunteer = h4.greaterThanEqual(wheatShare.add(grassShare)).and(h6.lessThan(fringe.mul(.66)));
+          const isWheat = h4.lessThan(wheatShare).and(hash(seed.add(uint(57))).lessThan(knobs.density)).toVar();
+          const isGrass = isWheat.not().and(h4.lessThan(wheatShare.add(grassShare))).or(volunteer).toVar();
           If(isWheat.or(isGrass).and(hash(seed.add(uint(7))).greaterThanEqual(bare)), () => {
             const renderXZ = vec2(px, pz);
             const patchy = noise.sample(renderXZ.div(16)).level(0).toVar();
@@ -211,16 +260,42 @@ export function createGrassSystem(ctx, { atlas, wind }) {
             // Turf grows in thick patches and thin ones, and no two tufts stand the same height.
             const thick = noise.sample(renderXZ.div(8).add(vec2(0.13, 0.67))).level(0).g;
             meadowH.mulAssign(smoothstep(0.3, 0.72, thick).mul(0.42).add(0.81));
-            const height = select(isWheat, wheatH.mul(h5.mul(0.18).add(0.91)), meadowH.mul(h5.mul(h5).mul(0.8).add(0.77))).toVar();
+            const cropH=wheatH.mul(h5.mul(.23).add(.89)).mul(fringe.mul(h6).mul(-.47).add(1));
+            const wildH=select(volunteer,h5.mul(.21).add(.085),meadowH.mul(h5.mul(h5).mul(.8).add(.77)));
+            const stripH=mix(float(.051).add(h5.mul(.057)).add(trailBreak.mul(.062)),wildH.mul(.84).add(.06),sward);
+            const cutH=mix(stripH,float(.014).add(h5.mul(.021)),tyreLine);
+            // Uneven tussocks tied to the lane, with open space around the wheel lines.
+            const hummock=(x,z,w,d)=>smoothstep(.07,1,length(vec2(route.sub(x).div(w),laneZ.sub(z).div(d)))).oneMinus();
+            const framing=max(hummock(2.27,1703.9,1.08,1.68),hummock(-2.39,1703.1,1.12,1.57))
+              .max(hummock(2.79,1706.1,.94,1.74).mul(.68)).max(hummock(-2.15,1709.2,.92,1.52).mul(.61));
+            const islands=smoothstep(.57,.78,noise.sample(vec2(route.mul(.123),laneZ.mul(.069))).level(0).g.add(trailBreak.mul(.19)));
+            const tuft=max(islands.mul(.59),framing).mul(smoothstep(1.13,1.84,edge)).mul(roadside)
+              .mul(h6.mul(.41).add(.81)).mul(knobs.marginTufts);
+            const vergeH=mix(wildH,cutH,roadside).add(tuft.mul(1.04));
+            // Irregular, world-locked patches. Open gaps between taller bunches without dropping the verge.
+            const tuftUV=vec2(px,laneZ).div(knobs.patchWidth);
+            const tuftsA=noise.sample(tuftUV.mul(vec2(.16,.103))).level(0).r;
+            const tuftsB=noise.sample(tuftUV.mul(vec2(.34,.28)).add(vec2(.341,.621))).level(0).g;
+            const stand=smoothstep(.33,.69,tuftsA.mul(.72).add(tuftsB.mul(.28))).toVar();
+            const boost=stand.mul(.94).sub(.53).mul(knobs.clumps).add(1).clamp(.24,1.58);
+            const stalk=cropH.mul(knobs.cropH).mul(boost);
+            const height=select(isWheat,stalk,vergeH).toVar();
             // Keep blades out of the lens when the camera sits down in the grass.
+            const lean = r===0 ? trample.leanAt(px,pz) : null;
+            if(r===0){
+              const upright=length(lean).saturate().oneMinus();
+              const pos=vec2(gx,gz).sub(snaps[0]).add(vec2(h1,h2).mul(.92).add(.04));
+              roots.element(instanceIndex).assign(vec4(pos,height.mul(upright.mul(.9).add(.1)),upright.mul(.54).add(.46)));
+            }
             const lowCamera = smoothstep(2.6, 1.0, camPosC.y.sub(ground.x));
-            height.mulAssign(mix(float(1), smoothstep(0.8, 4.4, flat).mul(0.56).add(0.44), lowCamera));
-            if (r === 2) height.mulAssign(smoothstep(104, 140, dist).mul(0.45).oneMinus());
+            height.mulAssign(mix(float(1), smoothstep(0.32, 1.65, flat).mul(0.31).add(0.69), lowCamera));
+            if (r === 2) height.mulAssign(smoothstep(fastField?112:159, fastField?177:273, dist).mul(.29).oneMinus());
+            height.mulAssign(growth);
             const centre = vec3(px, ground.x.add(height.mul(0.5)), pz).toVar();
             const reach = float(r === 2 ? 1.35 : r === 1 ? 0.75 : 0.55).add(height.mul(0.5));
             let inside = flat.greaterThan(mix(float(0), float(0.42), lowCamera));
             // Seen from far off, stubble and grazed turf are flat: the terrain carries them better than cards.
-            if (r === 2) inside = inside.and(height.greaterThan(select(isWheat, float(0.3), hash(seed.add(uint(8))).mul(0.34).add(0.2))));
+            if (r === 2) inside = inside.and(height.greaterThan(mix(select(isWheat,float(.2),h6.mul(.21).add(.14)),float(.028),roadside)));
             // The stubble's own pile ends well short of the horizon; the ground's drill rows carry on from there.
             if (r > 0) inside = inside.and(kind.notEqual(2).or(dist.lessThan(h5.mul(16).add(24))).or(verge.greaterThan(0.35).and(dist.lessThan(h6.mul(34).add(28)))));
             if (r === 2) {
@@ -234,10 +309,10 @@ export function createGrassSystem(ctx, { atlas, wind }) {
             If(inside, () => {
               // Wildflowers gather in drifts, thickest on the verge and in hay meadows.
               const drift = noise.sample(renderXZ.div(32).add(vec2(0.71, 0.11))).level(0).toVar();
-              const bloom = smoothstep(0.56, 0.74, drift.g).mul(verge.mul(0.7).add(select(kind.equal(4), float(0.75), float(0.12))));
+              const bloom = smoothstep(0.56, 0.74, drift.g).mul(verge.mul(0.7).add(roadside.mul(sward).mul(.36)).add(select(kind.equal(4), float(0.75), float(0.12))));
               // A flower head close to a low lens reads as a flat paper shape, so none grow within a few metres.
               const underLens = mix(float(1), smoothstep(4.5, 9.0, flat), lowCamera);
-              const isFlower = isGrass.and(h6.lessThan(bloom.mul(r === 0 ? 0.5 : 0.7).mul(underLens))).and(bool(r < 2));
+              const isFlower = isGrass.and(volunteer.not()).and(roadside.mul(sward.oneMinus()).lessThan(.2)).and(h6.lessThan(bloom.mul(r === 0 ? 0.5 : 0.7).mul(underLens).mul(knobs.flowers))).and(bool(r < 2));
               const type = select(isWheat, uint(WHEAT), select(isFlower, uint(FLOWER), uint(GRASS)));
               const bucket = (r === 0 ? type : r === 1 ? uint(3).add(type) : uint(6).add(select(isWheat, uint(0), uint(1)))).toVar();
               const info = bucketInfo.element(bucket);
@@ -247,19 +322,19 @@ export function createGrassSystem(ctx, { atlas, wind }) {
                 const flowerKind = floor(fract(noise.sample(renderXZ.div(64).add(vec2(0.43, 0.87))).level(0).g.mul(5.3).add(hash(seed.add(uint(6))).mul(0.22))).mul(5));
                 // Heads ride down among the blades rather than standing clear on top of them.
               const tall = select(isFlower, height.mul(0.82).add(0.05), height);
-                records.element(at).assign(vec4(px, ground.x, pz, tall));
+                records.element(at).assign(vec4(px,ground.x.sub(tyreLine.mul(roadside).mul(.018)),pz,tall));
                 records.element(at.add(uint(1))).assign(vec4(h6, albedo.w, select(isFlower, flowerKind, kind), verge));
                 records.element(at.add(uint(2))).assign(vec4(albedo.xyz, fieldTint));
                 // Everything that is the same for the whole clump: gust, roll of the wave, broad tone drifts.
-                const gust = wind.gustAt(renderXZ);
-                const swellPhase = broad.r.mul(7);
+                const station=renderXZ.add(vec2(0,laneOrigin)); const gust=wind.gustAt(station);
+                const swellPhase=wind.pressure(station,8.75,83);
                 const n256 = noise.sample(renderXZ.div(256)).level(0).r;
                 const n32 = noise.sample(renderXZ.div(32)).level(0).g;
                 const drifts = n256.sub(0.5).mul(0.42).add(1).mul(n32.sub(0.5).mul(0.36).add(1));
                 // Crop: thick and thin places a few metres across. Turf: broad dry patches.
                 const dryPatch = noise.sample(renderXZ.div(64).add(vec2(0.81, 0.27))).level(0).g;
-                records.element(at.add(uint(3))).assign(vec4(gust, swellPhase, drifts, select(isWheat, thick, dryPatch)));
-                trample.record(uint(info.x).add(k), px, pz, h6);
+                records.element(at.add(uint(3))).assign(vec4(gust, swellPhase, drifts, select(isWheat,thick.add(stand.sub(.5).mul(knobs.clumps).mul(.43)).saturate(),mix(dryPatch,dryPatch.mul(.56).add(sward.mul(.11)).add(trailBreak.mul(.13)),roadside))));
+                trample.record(uint(info.x).add(k), px, pz, h6, lean ?? undefined);
               });
             });
           });
@@ -304,10 +379,18 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     const yaw = fract(rnd.mul(17.31)).mul(6.2832);
     const cs = cos(yaw).toVar(), sn = sin(yaw).toVar();
     const turn = (v) => vec3(v.x.mul(cs).add(v.z.mul(sn)), v.y, v.z.mul(cs).sub(v.x.mul(sn)));
-    const spread = fract(rnd.mul(5.77)).mul(0.28).add(0.88);
+    const spread = fract(rnd.mul(5.77)).mul(.38).add(.81).mul(smoothstep(0,.14,H).mul(.56).add(.44));
     const local = positionGeometry.mul(vec3(spread, H, spread));
     const tangent = attribute('aTan', 'vec3');
     const world = turn(local).add(base).toVar();
+    if (ringIndex < 2) {
+      // Bury the ends on rough ground, vary each stem and its attached ear together.
+      world.y.subAssign(smoothstep(0,.18,t).oneMinus().mul(.047));
+      const sway=bladeRnd.sub(.5).mul(H);
+      world.y.addAssign(sway.mul(t).mul(.15));
+      world.x.addAssign(sway.mul(t.mul(t)).mul(.112));
+      world.z.addAssign(sway.mul(t.mul(t)).mul(.068));
+    }
     // Grass clumps lean and splay each its own way; standing wheat stays upright.
     if (type === GRASS) {
       const heel = fract(rnd.mul(29.17)).mul(6.2832);
@@ -318,23 +401,28 @@ export function createGrassSystem(ctx, { atlas, wind }) {
 
     // Wind: gusts roll across the crop in waves; each stalk adds its own quick flutter.
     const gust = D.x;
-    const wave = wind.swell(base.xz, D.y).mul(0.5).add(0.5).toVar();
+    const wave=D.y;
     const time = wind.uniforms.time;
-    const press = gust.mul(wave.mul(0.7).add(0.5));
-    const bend = press.mul(0.26).add(0.035).mul(H).mul(wind.uniforms.strength).mul(t.mul(t));
-    const flutter = sin(time.mul(4.4).add(bladeRnd.mul(31)).add(t.mul(2.2))).mul(0.016).mul(gust.add(0.35)).mul(t.mul(t));
+    const impulse=gust.mul(wave.mul(.37).add(.72)).mul(wind.uniforms.strength);
+    const press=impulse.mul(bladeRnd.mul(.16).add(.93)).saturate().toVar();
+    const arc=t.min(1.24).toVar();
+    const slope=press.mul(type===GRASS?.68:.615).add(wind.uniforms.strength.mul(.064)).toVar();
+    const bend=slope.mul(H).mul(arc.mul(arc)).mul(arc.mul(-.26).add(1.26)).toVar();
+    const flutter = sin(time.mul(8.7).add(bladeRnd.mul(31)).sub(arc.mul(2.2))).mul(.043).mul(H).mul(press).mul(arc.mul(arc));
     world.x.addAssign(wind.uniforms.dir.x.mul(bend).sub(wind.uniforms.dir.y.mul(flutter)));
     world.z.addAssign(wind.uniforms.dir.y.mul(bend).add(wind.uniforms.dir.x.mul(flutter)));
-    world.y.subAssign(bend.mul(bend).mul(0.55).div(max(H, 0.12)));
+    world.y.subAssign(H.mul(slope.mul(slope)).mul(arc.mul(arc).mul(arc)).mul(.79));
     const pressed = trample.bend(world, base, turn(local), offsetU.add(instanceIndex), t);
 
     // Turn ribbons and cards to the camera, never letting a blade fall below about one pixel.
     const toCam = cameraPosition.sub(world).toVar();
     const camDist = max(length(toCam), 0.05).toVar();
     const view = toCam.div(camDist);
-    const minHalf = camDist.mul(pixelK).toVar();
+    const minHalf = camDist.mul(pixelK).mul(ringIndex === 0 ? .77 : 1).toVar();
     const isHead = part.equal(2);
-    const along = turn(tangent).add(vec3(0, 1e-4, 0));
+    const tangentLean=arc.mul(slope).mul(tangent.y).mul(H);
+    const along=turn(tangent.mul(vec3(1,H,1))).add(vec3(wind.uniforms.dir.x.mul(tangentLean).mul(1.65),
+      tangentLean.mul(arc).mul(slope).mul(-1.59).add(.0001),wind.uniforms.dir.y.mul(tangentLean).mul(1.65)));
     const sideRaw = cross(normalize(along), view);
     const side = sideRaw.div(max(length(sideRaw), 0.05));
     const sign = select(blade.x.greaterThan(0), float(1), select(blade.x.lessThan(0), float(-1), float(0)));
@@ -359,12 +447,12 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     const petalMix = float(0).toVar();
     if (type === WHEAT) {
       const pale = smoothstep(0.4, 0.95, fieldTint);
-      const root = lin(0.016, 0.01, 0.0025);
+      const root = lin(.042,.025,.009);
       const straw = mix(lin(0.092, 0.052, 0.009), lin(0.125, 0.074, 0.015), pale);
       const upper = mix(lin(0.235, 0.128, 0.021), lin(0.31, 0.188, 0.04), pale);
       const ear = mix(lin(0.39, 0.212, 0.033), lin(0.49, 0.305, 0.07), pale);
       // Ripeness differs across a field: a few greener stalks among the gold.
-      const unripe = smoothstep(0.84, 1.0, bladeRnd);
+      const unripe = smoothstep(.62, .99, bladeRnd);
       colour.assign(mix(root, straw, smoothstep(0.04, 0.46, t)));
       colour.assign(mix(colour, upper, smoothstep(0.46, 0.92, t)));
       if (ringIndex < 2) {
@@ -372,12 +460,12 @@ export function createGrassSystem(ctx, { atlas, wind }) {
       } else {
         colour.assign(mix(colour, ear, smoothstep(0.6, 0.86, t)));
       }
-      colour.assign(mix(colour, colour.mul(lin(0.72, 0.9, 0.6)), unripe));
-      colour.mulAssign(tone.mul(wave.sub(0.5).mul(gust).mul(smoothstep(0.4, 1.0, t)).mul(0.55).add(1)));
+      colour.assign(mix(colour, colour.mul(lin(.58, .86, .72)), unripe));
+      colour.mulAssign(tone.mul(wave.sub(.5).mul(press).mul(smoothstep(0.4, 1.0, t)).mul(.27).add(1)));
       colour.mulAssign(smoothstep(0.3, 0.72, D.w).mul(0.5).add(0.74));
     } else {
       const patchA = D.w;
-      const dryness = patchA.sub(0.5).mul(3.3).add(verge.mul(0.42)).add(select(kind.equal(4), float(0.5), float(0)))
+      const dryness = patchA.sub(0.5).mul(3.3).add(verge.mul(.29)).add(select(kind.equal(4), float(0.5), float(0)))
         .add(select(kind.equal(1), float(-0.12), float(0.22))).add(bladeRnd.sub(0.5).mul(1.15))
         .sub(select(kind.equal(5), float(1.0), float(0))).saturate();
       const green = mix(lin(0.016, 0.028, 0.0042), lin(0.125, 0.19, 0.03), smoothstep(0.02, 0.9, t));
@@ -387,7 +475,8 @@ export function createGrassSystem(ctx, { atlas, wind }) {
       colour.assign(mix(colour, dry, smoothstep(0.52, 0.9, dryness)));
       // Take the hue of the land underneath: heath stays brown, meadow stays olive.
       colour.assign(mix(colour, groundColor.mul(smoothstep(0.0, 0.9, t).mul(1.5).add(0.25)), select(kind.equal(1), float(0.42), float(0.24))));
-      const headColour = mix(lin(0.52, 0.36, 0.13), lin(0.24, 0.11, 0.05), step(0.72, bladeRnd));
+      const strawTip=mix(lin(.285,.207,.064),lin(.163,.088,.028),step(.71,bladeRnd));
+      const headColour=mix(colour,strawTip,smoothstep(.101,.43,H).mul(.78));
       colour.assign(select(part.equal(1), headColour, colour));
       colour.mulAssign(select(part.equal(1), sunU.lamps.mul(0.58).oneMinus(), float(1)));
       colour.mulAssign(tone);
@@ -404,11 +493,16 @@ export function createGrassSystem(ctx, { atlas, wind }) {
       }
     }
     colour.mulAssign(drifts.mul(0.65).add(0.35));
-    if (ringIndex === 2) colour.mulAssign(0.86);
+    // Average shadow between stems, including the soil hidden by the near geometry.
+    if(ringIndex>0){
+      const cover=type===WHEAT ? vec3(.91,.83,.72) : vec3(.91,.94,.87);
+      const weight=smoothstep(42,102,camDist).mul(.4).add(ringIndex===1?.36:.60);
+      colour.mulAssign(mix(vec3(1),cover,weight));
+    }
     // Cut stubble is nearly the colour of its field, with only a little relief of its own.
     colour.assign(mix(colour, groundColor.mul(drifts).mul(t.mul(0.75).add(0.5)), select(kind.equal(2).and(float(type).lessThan(1.5)), float(0.6), float(0))));
     // Far away the blades melt into the colour of the ground they stand on, so no ring edge shows.
-    const melt = smoothstep(34, 122, camDist).toVar();
+    const melt = smoothstep(fastField?90:137, fastField?180:284, camDist).toVar();
     // Looking down on turf, each blade is a thin stroke over the soil: blend those into it much sooner.
     if (type === GRASS) {
       const lookDown = smoothstep(0.1, 0.45, view.y).mul(smoothstep(14, 34, camDist));
@@ -418,19 +512,22 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     // Looking toward the sun the lens sees the shaded sides and the dark foot of the crop; with the sun
     // behind, every stalk shows its lit face, so the shade all but goes and the ears are a paler gold.
     const against = smoothstep(-0.35, 0.55, dot(normalize(toCam.xz.negate().add(vec2(1e-4, 0))), sunFlat.xz));
-    if (type === WHEAT) colour.mulAssign(against.oneMinus().mul(0.26).add(1));
+    if (type === WHEAT) {
+      colour.mulAssign(against.oneMinus().mul(.19).add(.94));
+      colour.mulAssign(vec3(.86,1.01,1.29).mul(vec3(knobs.cropR,knobs.cropG,knobs.cropB)));
+    }
     // Nothing is lost once the blades melt into the bare ground far off, or once the lamps are lit.
     const up01 = t.saturate();
-    const inCrop = type === WHEAT ? mix(smoothstep(0.3, 0.92, up01).mul(0.84).add(0.16), float(0.86), melt)
+    const inCrop = type === WHEAT ? mix(smoothstep(0.24, 0.92, up01).mul(0.73).add(0.27), float(0.86), melt)
       : mix(smoothstep(0.05, 0.7, up01).mul(0.62).add(0.38), float(1), melt);
     vDeep.assign(mix(mix(inCrop.mul(0.4).add(0.66), inCrop, against), float(1), sunU.lamps));
     vColor.assign(trample.shade(colour, pressed));
     vMelt.assign(melt);
 
     // Light like a standing crop: mostly from above, leaning to catch the low sun.
-    const jitter = vec3(bladeRnd.sub(0.5), 0, fract(bladeRnd.mul(13.7)).sub(0.5)).mul(0.55);
+    const jitter = vec3(bladeRnd.sub(0.5), 0, fract(bladeRnd.mul(13.7)).sub(0.5)).mul(.72);
     const flatView = vec3(view.x, 0, view.z);
-    vNormal.assign(normalize(vec3(0, 0.9, 0).add(sunFlat.mul(0.55)).add(flatView.mul(0.22)).add(jitter)));
+    vNormal.assign(normalize(vec3(0, 0.9, 0).add(sunFlat.mul(0.55)).add(flatView.mul(.17)).add(jitter).sub(vec3(wind.uniforms.dir.x,0,wind.uniforms.dir.y).mul(press.mul(arc).mul(.65)))));
     const cell = select(isHead, vec2(kind.equal(4).select(float(1), kind).mul(128 / 1024), 0), vec2(0));
     vUv.assign(uv().add(cell));
     vInfo.assign(vec4(horizon, t, part, petalMix));
@@ -447,12 +544,12 @@ export function createGrassSystem(ctx, { atlas, wind }) {
       const sample = texture(atlas, vUv);
       surface = Fn(() => {
         const tx = sample.toVar();
-        const shade = tx.r.mul(0.95).add(0.34);
+        const shade=tx.r.sub(.55).mul(ringIndex===2?.76:1.27).add(.854);
         const col = vColor.mul(shade).toVar();
         if (type === WHEAT) {
           // Plump grain reads darker and browner; the fine awns (mask 0.8) stay pale straw.
           const grain = smoothstep(0.86, 0.98, tx.g);
-          col.mulAssign(mix(vec3(1), vec3(0.84, 0.76, 0.66), grain));
+          col.mulAssign(mix(vec3(1), vec3(.76,.655,.48), grain));
         }
         if (type === FLOWER) {
           const petal = vPetal.mul(tx.r.mul(0.75).add(0.35));
@@ -464,22 +561,23 @@ export function createGrassSystem(ctx, { atlas, wind }) {
       const sharp = sample.a.sub(0.4).div(max(fwidth(sample.a), 0.03)).add(0.5).saturate();
       m.colorNode = vec4(surface, sharp);
       m.alphaTest = 0.5;
-      m.alphaToCoverage = true;
+      m.alphaToCoverage = !fastField;
     } else {
       m.colorNode = surface;
     }
     m.normalNode = transformNormalToView(normalize(vNormal));
     const lift = vInfo.y.saturate();
     // The crop shades its own feet.
-    const floorAo = type === WHEAT ? 0.28 : 0.46;
+    const floorAo = type === WHEAT ? 0.42 : 0.46;
     m.aoNode = mix(smoothstep(0.0, 0.75, lift).mul(1 - floorAo).add(floorAo), float(1), vMelt);
     let glow = pow(lift, 2.0).mul(type === WHEAT ? 0.4 : 0.5);
     if (type === WHEAT && alpha) {
       const mask = texture(atlas, vUv).g;
-      const awn = smoothstep(0.62, 0.74, mask).mul(smoothstep(0.86, 0.96, mask).oneMinus());
+      const fine=smoothstep(.62,.74,mask).mul(smoothstep(.86,.96,mask).oneMinus());
+      const awn=mix(fine,float(.21),smoothstep(35,108,length(positionWorld.sub(cameraPosition))));
       // The whiskers carry the light; the plump grain between them lets far less through, so a sunlit
       // field keeps its grain instead of burning out into one pale sheet.
-      glow = glow.mul(awn.mul(2.3).add(0.46));
+      glow = glow.mul(awn.mul(1.48).add(.39));
     }
     // Translucency, rim and sky fill fade out with the melt: the bare terrain has none of them.
     const own = vMelt.mul(0.86).oneMinus();
@@ -492,12 +590,12 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     const into = pow(dot(normalize(positionWorld.sub(cameraPosition)), sunU.sunDir).saturate(), 4);
     const bloomDim = type === FLOWER ? vInfo.w.mul(0.75).oneMinus() : float(1);
     const rim = surface.mul(vec3(1.7, 1.28, 0.46)).mul(sunU.sunVisible.mul(0.2))
-      .mul(into).mul(pow(lift, 2.6)).mul(ringIndex === 2 ? 0.16 : 0.4)
+      .mul(into).mul(pow(lift, 2.6)).mul(0.4)
       .mul(smoothstep(0.2, 0.03, sunU.sunDir.y).mul(1.5).add(1))      // the lower the sun, the hotter the tips
       .mul(own).mul(bloomDim);
-    m.thin = { transmit: surface.mul(vec3(1.35, 1.12, 0.5)).mul(glow).mul(own).mul(sunU.lamps.mul(0.78).oneMinus()), wrap: 0.24, sky, rim, depth: vDeep, fill: sunU.groundFill.mul(0.5).add(0.5) };
+    m.thin = { transmit: surface.mul(vec3(1.38,1.19,.58)).mul(glow).mul(plantLight).mul(knobs.grass).mul(own).mul(sunU.lamps.mul(0.78).oneMinus()), wrap: 0.24, sky:sky.mul(laneLight().sky).add(laneLight().bounced.mul(.56)), rim:rim.mul(plantLight).mul(knobs.grass), depth: vDeep, fill: sunU.groundFill.mul(0.5).add(0.5) };
     m.emissiveNode = surface.mul(mix(sunU.mid, sunU.horizonSun, sunU.sunVisible.mul(0.45))).mul(0.2).mul(lift.mul(0.8).add(0.2))
-      .mul(bloomDim).mul(own).mul(sunU.groundFill);
+      .mul(bloomDim).mul(own).mul(sunU.groundFill).add(surface.mul(headlights().min(1.05)).mul(.46));
     m.receivedShadowPositionNode = positionWorld.add(vec3(0, 0.07, 0));
     m.userData.horizonNode = horizonOf();
     return m;
@@ -545,7 +643,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     scene.add(mesh);
   });
 
-  const passes = [trample.stamp, reset, ringPass(0), ringPass(1), ringPass(2), finalize];
+  const passes = [trample.stamp, reset, ringPass(0), ringPass(1), ringPass(2), finalize, paintMask];
 
   // ------------------------------------------------------------------ per frame
   const matrix = new THREE.Matrix4();
@@ -575,6 +673,7 @@ export function createGrassSystem(ctx, { atlas, wind }) {
     // Blades are kept about a pixel wide as the viewer sees it: a supersampled film frame (renderer.captureScale)
     // would otherwise halve that floor and thin the distant crop compared with the live ride.
     pixelK.value = (tanHalf * 2 * 0.52) / Math.max(1, size.y / (renderer.captureScale ?? 1));
+    maskCentre.value.copy(snaps[0].value).multiplyScalar(.32);
     renderer.compute(passes);
   }
 

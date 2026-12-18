@@ -1,3 +1,4 @@
+import {knobs} from './look.js';import {openDesk} from './desk.js';
 // The endless line: wires the world, the renderer, the train, the cameras and the sound together.
 import * as THREE from 'three/webgpu';
 import { create as createTrain } from '@mod/train';
@@ -28,10 +29,16 @@ import { createFilm } from './capture/film.js';
 import { createDrive } from './drive/drive.js';
 import { clamp } from './core/math.js';
 
+import {pines} from './vegetation/pines.js';
+import {landmark} from './vegetation/silver.js';
+import {squall,rainAmount} from './render/weather.js';
+import {fieldPlants} from './vegetation/fieldPlants.js';
+import {updateLane} from './render/lane.js';
+import {prepareFinish} from './render/finish.js';
 const params = new URLSearchParams(location.search);
 const HUD = params.get('hud') !== '0';
 const MAX_SPEED = 36;
-const CRUISE = 18;
+const CRUISE = 15;
 // Low on the shadow side, just behind the engine, looking up the line into the low sun: the engine holds
 // the right third with the glow over its chimney, and behind it a strip of wheat, a broken line of
 // poplars, a green crop, the lake and the ridges step away. The lens rides a few metres beyond the reach
@@ -55,7 +62,7 @@ function showFailure(error) {
   const box = document.createElement('div');
   box.id = 'failure';
   box.innerHTML = '<h1>This ride needs WebGPU</h1><p></p>';
-  box.querySelector('p').textContent = `${error.message} Use a current Chrome or Edge with hardware acceleration switched on.`;
+  box.querySelector('p').textContent = `${error.message} Use a current desktop Chrome or Edge with hardware acceleration switched on (chrome://gpu should say "WebGPU: Hardware accelerated"), on a computer with a dedicated graphics card.`;
   document.body.appendChild(box);
 }
 
@@ -63,7 +70,7 @@ async function boot() {
   const started = performance.now();
   await loader.stage('boiler');
   const renderer = await createRenderer({ trackTimestamp: params.has('perf') });
-  const info = renderer.backend.device.adapterInfo;
+  const info = renderer.backend.device?.adapterInfo;
   log(`adapter ${info?.vendor ?? 'unknown'} ${info?.architecture ?? ''}`);
   const canvas = renderer.domElement;
   document.body.appendChild(canvas);
@@ -72,20 +79,33 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 14000);
   camera.layers.enable(LAYER.NO_REFLECT);
 
+  let wide=false;
+  const frameInfo=window.jeepFrame={lens:28,format:wide?'2.35:1':'16:9',lenses:{}};
+  const ratios={'16:9':16/9,'2.35:1':2.35,'2.39:1':2.39,'2.76:1':2.76,'2:1':2,'1.85:1':1.85,'4:3':4/3,'3:2':1.5,'1:1':1,'9:16':9/16};
   function resize() {
-    renderer.setPixelRatio(pixelRatioFor(innerWidth, innerHeight));
-    renderer.setSize(innerWidth, innerHeight);
-    camera.aspect = innerWidth / innerHeight;
+    const ratio=ratios[frameInfo.format]||innerWidth/innerHeight;
+    const w=Math.min(innerWidth,innerHeight*ratio),h=w/ratio;
+    renderer.setPixelRatio(pixelRatioFor(w,h));
+    renderer.setSize(w,h,false);
+    Object.assign(canvas.style,{position:'fixed',left:((innerWidth-w)*.5)+'px',top:((innerHeight-h)*.5)+'px',width:w+'px',height:h+'px'});
+    camera.aspect=ratio;
+    Object.assign(frameInfo,{ratio,width:canvas.width,height:canvas.height});
     camera.updateProjectionMatrix();
   }
   resize();
 
   await loader.stage('survey');
+  await prepareFinish();
   const textures = createNoiseTextures();
   const atmosphere = createAtmosphere({ renderer, scene, textures });
   const lighting = createLighting({ scene, camera, renderer, atmosphere });
-  const post = createPipeline({ renderer, scene, camera });
+  const post = createPipeline({ renderer, scene, camera, atmosphere });
   addEventListener('resize', () => { resize(); lighting.cameraChanged(); });
+  addEventListener('keydown',e=>{
+    if(e.code==='KeyF'&&!e.repeat&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
+      e.preventDefault();frameInfo.format=frameInfo.format==='2.35:1'?'16:9':'2.35:1';resize();lighting.cameraChanged();
+    }
+  });
 
   const startT = params.has('time') ? Number(params.get('time')) : 0.1;
   const tod = createTimeOfDay({ start: startT, speed: params.has('dayspeed') ? Number(params.get('dayspeed')) : 1 });
@@ -126,7 +146,7 @@ async function boot() {
   const cameraman = createCameraman({ camera, shots, streamer, world });
 
   const state = {
-    sFront: track.sOfZ(START_Z), speed: CRUISE, time: 0, timeScale: 1, manualDrive: false,
+    loopRail:true,railRange:240,callRail:false,railPasses:0,sFront: track.sOfZ(START_Z), speed: CRUISE, time: 0, timeScale: 1, manualDrive: false,
     exposureAdapt: 1, snapExposure: true, jumped: false, valleyBase: null, throttle: 0,
   };
 
@@ -153,16 +173,29 @@ async function boot() {
   };
 
   let controls = null;
+  const plantsAt=fieldPlants(scene,track,(x,z)=>drive.meshHeight(x,z),atmosphere.uniforms);
   const drive = await createDrive({ scene, camera, world, consist, origin, streamer, cameraman, state, modules, params, tod,
     onLeave: () => { cameraman.select(camContext(), 'drone'); state.jumped = true; } });
 
+  const weather=squall(scene,world,drive),silver=landmark(scene,world,camera),grove=pines(scene,world,camera,atmosphere);
   function step(dt) {
-    state.time += dt;
+    state.time += dt;knobs.windTime.value+=dt*knobs.windRate.value;
     const throttle = controls?.throttle ?? 0;
     if (throttle) state.speed = clamp(state.speed + throttle * 7.5 * dt, 0, MAX_SPEED);
 
     if (!drive.active) cameraman.update(camContext(), dt);
     state.sFront += state.speed * dt;
+    // Wrap only the railway, leaving the camera, vehicle, world origin and weather running.
+    let newTrain=false;
+    if(drive.active && (state.callRail || (state.loopRail && dt>0 && state.speed>0))){
+      const centre=track.sOfZ(drive.z), ahead=state.sFront-centre;
+      const limit=state.railRange;
+      const passed=ahead>limit+consist.length, behind=ahead < -limit-35;
+      if(state.callRail || passed || behind){
+        state.sFront=centre+(state.callRail?-48:passed?-limit:limit+consist.length);
+        state.callRail=false;state.railPasses++;newTrain=true;
+      }
+    }
     consist.update(state.sFront, state.time, state.speed);
     const trainZ = consist.vehicles[0].position.z;
     if (drive.active) drive.update(dt, trainZ); else origin.update(trainZ);
@@ -171,7 +204,7 @@ async function boot() {
     const cameraMoved = drive.active ? drive.frame(dt, origin.z) : cameraman.frame(camContext(), dt, origin.z);
     if (cameraMoved) lighting.cameraChanged();
     const cameraTrue = cameraman.truePosition;
-    const inside = shots.insideTunnel(cameraTrue);
+    const inside = shots.insideTunnel(cameraTrue); grove(origin.z,dt);silver.tick(origin.z,state.manualDrive?0:state.timeScale); weather(dt,cameraTrue,inside,origin.z);
 
     // A new day begins in the dark of a tunnel, so the train bursts out into gold again.
     if (tod.wantsNewDay && inside > 0.9) { tod.newDay(); state.envDirty = true; }
@@ -195,21 +228,21 @@ async function boot() {
     if (state.snapExposure) { state.exposureAdapt = target; state.snapExposure = false; }
     const tau = target > state.exposureAdapt ? 1.3 : 0.62;
     state.exposureAdapt += (target - state.exposureAdapt) * (1 - Math.exp(-dt / tau));
-    renderer.toneMappingExposure = tod.params.exposure * state.exposureAdapt * (1 + dazzle);
+    renderer.toneMappingExposure = knobs.exposure.value * tod.params.exposure * state.exposureAdapt * (1 + dazzle);
     // the shot's extra exposure, so that a tunnel mouth can stay black while the eye is dazzled
     frame.dazzle = dazzle;
     const open = interior ? 0 : clamp((state.exposureAdapt - 1) / (EYE_OPEN - 1), 0, 1);
     post.setGlare(open, (cameraman.rig?.glare ?? 0) * daylight);
 
-    terrain.follow(cameraTrue.z, origin.z);
+    plantsAt(cameraTrue.z,origin.z,state.time); terrain.follow(cameraTrue.z, origin.z);
     streamer.apply(1);
 
     frame.dt = dt;
     frame.time = state.time;
     frame.sFront = state.sFront;
     frame.speed = state.speed;
-    frame.originZ = origin.z;
-    frame.shotId = cameraman.shotId;
+    frame.originZ = origin.z; updateLane(origin.z,tod.params);
+    frame.jeepActive=drive.active; frame.jeepSound=drive.active?drive.acoustics():null;frame.shower=rainAmount.value; frame.shotId = cameraman.shotId;
     frame.interior = interior;
     frame.tunnelFactor = inside;
     frame.trainInTunnel = world.terrain.lineStateAt(consist.vehicles[0].position.z).tunnel;
@@ -222,15 +255,38 @@ async function boot() {
       state.envDirty = true;
       state.jumped = false;
     }
+    if(newTrain)modules.effects?.onJump?.(frame);
     for (const m of moduleList) m.update?.(frame);
     atmosphere.follow(cameraTrue, camera, canvas.height);
     atmosphere.update(dt, tod.params, state.envDirty);
     state.envDirty = false;
   }
 
+  let captureRequest=null;
+  frameInfo.capture=(large,getLook)=>new Promise((resolve,reject)=>{
+    if(captureRequest){reject(Error('Busy'));return}
+    captureRequest={large,getLook,resolve,reject}
+  });
   function render() {
     lighting.beforeRender();
-    post.render();
+    const req=captureRequest;
+    if(!req){post.render();return}
+    captureRequest=null;
+    try{
+      if(req.large){
+        const ratio=camera.aspect;
+        const w=Math.round(3840*Math.min(1,ratio)),h=Math.round(3840/Math.max(1,ratio));
+        renderer.setPixelRatio(1);
+        renderer.setSize(w,h,false);
+      }
+      post.render();
+      const image=document.createElement('canvas'),s=req.large?1:Math.min(1,256/Math.max(canvas.width,canvas.height));
+      image.width=Math.round(canvas.width*s);image.height=Math.round(canvas.height*s);
+      const ctx=image.getContext('2d',{alpha:false});
+      ctx.imageSmoothingQuality='high';ctx.drawImage(canvas,0,0,image.width,image.height);
+      req.resolve({image,look:req.getLook?.()});
+    }catch(error){req.reject(error)}
+    finally{if(req.large)resize()}
   }
 
   // ---------------------------------------------------------------- loading
@@ -327,7 +383,7 @@ async function boot() {
   const audio = modules.audio;
   controls = createControls({
     element: canvas,
-    hud: HUD,
+    hud: false,
     onGesture: () => audio.start?.(),
     onSelect: (id) => cameraman.select(camContext(), id),
     onCab: () => {
@@ -344,7 +400,7 @@ async function boot() {
     onLeavePhoto: () => hud.setPhoto(false),
   });
   const hud = createHud({
-    enabled: HUD,
+    enabled: false,
     world,
     topSpeed: MAX_SPEED,
     trainLength: consist.length,
@@ -442,6 +498,7 @@ async function boot() {
     setTime(t) { tod.set(t); state.envDirty = true; },
     setTimeScale(s) { state.timeScale = s; },
     setSpeed(v) { state.speed = clamp(v, 0, MAX_SPEED); },
+    rail:()=>({passes:state.railPasses,offset:state.sFront-track.sOfZ(drive.z),range:state.railRange,loop:state.loopRail}),
     setShot(id) { state.timeScale = 1; cameraman.select(camContext(), id); },
     setDirector(on) { state.timeScale = 1; cameraman.setDirector(camContext(), on); controls.syncDirector(); },
     info: () => ({
@@ -508,11 +565,26 @@ async function boot() {
   });
 
   window.__ride.loadTimes = loader.times;
+  let previousSun=null;
+  addEventListener('keydown',e=>{
+    if(e.code!=='KeyL'||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+    if(previousSun){
+      tod.speed=previousSun.speed;
+      window.__ride.setTime(previousSun.t);
+      previousSun=null;
+    }else{
+      previousSun={speed:tod.speed,t:tod.t};
+      tod.speed=0;
+      window.__ride.setTime(.76);
+    }
+    e.preventDefault();
+  });
   await loader.arrive();
   startLoop();
   await nextFrame();
   canvas.classList.add('shown');
-  loader.reveal();
+  loader.reveal(); silver.start();
+  openDesk({state,tod,drive,ratios,frameInfo,refresh(){resize();lighting.cameraChanged()},sun(v){previousSun=null;window.__ride.setTime(v)}});
   hud.show();
   readyResolve({ ms: Math.round(performance.now() - started) });
 

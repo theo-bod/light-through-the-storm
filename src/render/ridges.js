@@ -19,10 +19,10 @@ import { g } from './globals.js';
  * air: how much of the haze colour the layer has taken on; woods: height of the tree line on its crest.
  */
 export const RIDGE_LAYERS = [
-  { ring: 0.52, tile: 9200, drift: 0.5, base: 0.040, rise: 0.038, air: 0.31, woods: 0.0030, at: [0.13, 0.71] },
-  { ring: 0.60, tile: 11500, drift: 0.4, base: 0.056, rise: 0.046, air: 0.53, woods: 0.0017, at: [0.57, 0.23] },
-  { ring: 0.46, tile: 15000, drift: 0.32, base: 0.071, rise: 0.056, air: 0.72, woods: 0, at: [0.31, 0.47] },
-  { ring: 0.40, tile: 19000, drift: 0.26, base: 0.084, rise: 0.068, air: 0.86, woods: 0, at: [0.83, 0.05] },
+  { ring: 0.52, tile: 9200, drift: 0.5, base: 0.042, rise: 0.041, air: 0.31, woods: 0.0030, at: [0.13, 0.71] },
+  { ring: 0.60, tile: 11500, drift: 0.4, base: 0.053, rise: 0.052, air: 0.53, woods: 0.0017, at: [0.57, 0.23] },
+  { ring: 0.46, tile: 15000, drift: 0.32, base: 0.067, rise: 0.054, air: 0.48, woods: 0, at: [0.31, 0.47] },
+  { ring: 0.40, tile: 19000, drift: 0.26, base: 0.078, rise: 0.055, air: 0.59, woods: 0, at: [0.83, 0.05] },
 ];
 
 /** No crest, with its woods, reaches this elevation. */
@@ -43,7 +43,7 @@ export function createFarRidges({ u, textures, sunFlat, hazeColor }) {
     const shape = broad.mul(0.78).add(peaks.mul(peaks).mul(0.22));
     // The ranges step down into a saddle under the sun, so the glow pours through the gap.
     const saddle = float(1).sub(exp(toward.sub(1).mul(16)).mul(0.46));
-    const height = shape.mul(layer.rise).add(layer.base).mul(saddle).toVar();
+    const finer=noise.sample(p.mul(4.7)).level(.8).r.sub(.5).mul(.17).add(noise.sample(p.mul(17.2)).level(.7).g.sub(.5).mul(.065)); const height = shape.add(finer).mul(layer.rise).add(layer.base).mul(saddle).toVar();
     // Rounded crowns along the nearer crests; sampled in step with the ridge so they travel with it.
     // The mist below is measured from the bare crest, or every tree would draw a streak down through it.
     const serrated = layer.woods
@@ -60,7 +60,7 @@ export function createFarRidges({ u, textures, sunFlat, hazeColor }) {
     const flat = normalize(rd.xz.add(vec2(1e-5, 0))).toVar();
     const toward = dot(flat, sunFlat).toVar();
     const nearSun = pow(max(toward, 0.0), 5).toVar();
-    const air = hazeColor(rd).toVar();
+    const air=mix(hazeColor(rd),u.fogAway,smoothstep(-.4,.33,flat.x.negate()).mul(.56)).toVar();
     const mu = max(dot(rd, u.sunDir), 0).toVar();
     const el = rd.y.toVar();
     // Dark wooded hill colour before the air gets to it: warm earth by day, blue-black by night.
@@ -72,14 +72,15 @@ export function createFarRidges({ u, textures, sunFlat, hazeColor }) {
         const layer = RIDGE_LAYERS[i];
         const ridge = crest(i, flat, toward);
         const under = ridge.height.sub(el).toVar();
-        const cover = smoothstep(pixel.negate(), pixel, ridge.serrated.sub(el));
+        const feather=pixel.add(nearSun.mul(.0038).add(.00055).mul(1+i*.36));
+        const cover=smoothstep(feather.negate(),feather,ridge.serrated.sub(el));
         // The air thickens and lights up toward the sun, so the same ridge goes pale gold there.
         const amount = float(layer.air).add(nearSun.mul((1 - layer.air) * 0.42));
         // Woods, bare tops and gullies: broad patches on the two nearer ranges, fading with the air.
-        const ground = i < 2
+        const ground = i < 4
           ? land.mul(noise.sample(ridge.p.mul(5).add(vec2(el.mul(9.0), el.mul(-23.0)))).level(1.0).g.sub(0.5).mul(1.1).add(1))
           : land;
-        const body = mix(ground, air, amount).toVar();
+        const body=mix(ground,air,amount).mul(nearSun.mul(.46).add(.56)).toVar();
         // Mist pooled in the valley at its foot.
         const mist = air.mul(1.06).add(u.glow.mul(nearSun).mul(0.05));
         // Thinner at the foot of the nearest range, or it lies along the land's edge as one flat pale bar.
@@ -90,7 +91,7 @@ export function createFarRidges({ u, textures, sunFlat, hazeColor }) {
         body.addAssign(u.glow.mul(u.glowStrength).mul(pow(mu, 22)).mul(exp(max(under, 0).mul(-420))).mul((1 - layer.air) * 0.42));
         // Nothing keeps its own colour at the horizon itself: it meets the fog on the far terrain.
         body.assign(mix(body, air, smoothstep(0.011, -0.002, el)));
-        colour.assign(mix(colour, body, cover));
+        colour.assign(mix(colour,body,cover.mul([.76,.66,.49,.35][i])));
       }
     });
     return colour;

@@ -7,6 +7,11 @@ import {
   positionWorld, positionLocal, cameraPosition, positionWorldDirection, output, texture, time, fract, floor, sin, step,
   cameraProjectionMatrix, modelViewMatrix,
 } from 'three/tsl';
+import {knobs} from '../look.js';
+import {flash,sourceRay,stormClock,stormRate} from './squallLight.js';
+import {stormMap} from './finish.js';
+import {laneOrigin,cloudShade,foldsAt} from './lane.js';
+import {eye,cloudBank,groundMist} from './banks.js';
 import { g } from './globals.js';
 import { SUN_AZIMUTH } from '../world/config.js';
 import { deg } from '../core/math.js';
@@ -46,10 +51,20 @@ export function createAtmosphere({ renderer, scene, textures }) {
     const base = mix(u.fogAway, u.fogSun, side).toVar();
     const mu = max(dot(rd, u.sunDir), 0).toVar();
     base.addAssign(u.glow.mul(pow(mu, 7).mul(0.2).add(pow(mu, 48).mul(0.45))).mul(u.glowStrength));
-    return base;
+    const gold=pow(toward,13).mul(smoothstep(.04,.53,flat.x));
+    return mix(base,mix(vec3(.091,.128,.213),vec3(.66,.451,.237),gold),smoothstep(.38,2.5,u.sunIntensity).mul(.98));
   });
 
   /** Optical depth of the valley mist integrated analytically along the view ray. */
+  const driftMist=Fn(([rd,dist])=>{
+    const depth=groundMist(rd,dist);
+    const facing=dot(rd,u.sunDir).clamp(0,1);
+    const beam=pow(facing,9).mul(.47).add(.31);
+    const tint=mix(vec3(.21,.291,.46),vec3(.87,.675,.408),smoothstep(-.26,.43,rd.x));
+    const day=smoothstep(.22,2.4,u.sunIntensity);
+    const light=mix(u.fogAway.mul(.72).add(u.mid.mul(.29)),tint.mul(beam),day).add(vec3(.122,.171,.35).mul(flash));
+    return vec4(light,exp(depth.negate()).oneMinus().mul(day.mul(.36).add(.64)).mul(u.hazeScale).clamp(0,.87));
+  });
   const valleyDepth = Fn(([ro, rd, dist]) => {
     const k = u.valleyFalloff;
     const x = max(k.mul(rd.y).mul(dist), -40.0).toVar();
@@ -69,7 +84,18 @@ export function createAtmosphere({ renderer, scene, textures }) {
     const air = max(dist.sub(35), 0);
     const depth = u.fogDensity.mul(air).add(valleyDepth(cameraPosition, rd, dist).mul(smoothstep(20, 220, dist)));
     const T = exp(vec3(0.9, 1.0, 1.16).mul(depth.mul(u.hazeScale)).negate()).toVar();
-    return vec4(hazeColor(rd), dot(T, vec3(1 / 3)));
+    const day=smoothstep(.5,3,u.sunIntensity);
+    const bank=smoothstep(-.45,.31,rd.x.negate()).mul(day);
+    const range=smoothstep(82,350,dist).mul(day);
+    const relief=smoothstep(dist.mul(.009).sub(4),dist.mul(.083).add(9),v.y);
+    const basin=range.mul(relief.oneMinus()).toVar();
+    const curtain=smoothstep(42,280,dist).mul(.35).add(smoothstep(180,640,dist).mul(.31));
+    const scatter=curtain.mul(bank.mul(.62).add(.19).mul(day)).mul(relief.mul(-.61).add(1));
+    const visibility=T.mul(scatter.oneMinus()).mul(basin.mul(.38).oneMinus());
+    const scatteredAir=mix(hazeColor(rd),vec3(.07,.101,.179),bank.mul(.63));
+    const lowLight=mix(vec3(.54,.46,.39),vec3(.27,.34,.47),bank);
+    const airTint=scatteredAir.mul(mix(vec3(1),lowLight,basin)).add(vec3(.113,.16,.28).mul(flash));
+    return vec4(airTint,dot(visibility,vec3(1/3)));
   });
 
   const fogNode = Fn(() => {
@@ -79,7 +105,21 @@ export function createAtmosphere({ renderer, scene, textures }) {
     const air = max(dist.sub(35), 0);
     const depth = u.fogDensity.mul(air).add(valleyDepth(cameraPosition, rd, dist).mul(smoothstep(20, 220, dist)));
     const T = exp(vec3(0.9, 1.0, 1.16).mul(depth.mul(u.hazeScale)).negate()).toVar();
-    return vec4(output.rgb.mul(T).add(hazeColor(rd).mul(T.oneMinus())), output.a);
+    const shade=cloudShade().toVar();
+    const day=smoothstep(.5,3,u.sunIntensity);
+    const bank=smoothstep(-.45,.31,rd.x.negate()).mul(day);
+    const range=smoothstep(82,350,dist).mul(day);
+    const relief=smoothstep(dist.mul(.009).sub(4),dist.mul(.083).add(9),v.y);
+    const basin=range.mul(relief.oneMinus()).toVar();
+    const curtain=smoothstep(42,280,dist).mul(.35).add(smoothstep(180,640,dist).mul(.31));
+    const scatter=curtain.mul(bank.mul(.62).add(.19).mul(day)).mul(relief.mul(-.61).add(1));
+    const visibility=T.mul(scatter.oneMinus()).mul(basin.mul(.38).oneMinus());
+    const scatteredAir=mix(hazeColor(rd),vec3(.07,.101,.179),bank.mul(.63));
+    const lowLight=mix(vec3(.54,.46,.39),vec3(.27,.34,.47),bank);
+    const airTint=scatteredAir.mul(mix(vec3(1),lowLight,basin)).add(vec3(.113,.16,.28).mul(flash));
+    const cool=mix(vec3(1),vec3(.51,.68,.98),shade);
+    const warm=mix(vec3(1),vec3(1.13,1.04,.946),shade.oneMinus().mul(day));
+    return vec4(output.rgb.mul(cool).mul(warm).mul(visibility).add(airTint.mul(visibility.oneMinus())),output.a);
   })();
 
   const noiseTex = texture(textures.noise);
@@ -180,11 +220,49 @@ export function createAtmosphere({ renderer, scene, textures }) {
     }
 
     if (far) {
-      col.assign(ridges.paint(rd, col, pixel));
+      // The storm is composited before the ridges.
       // Veiling glare washes back over whatever stands under the sun.
       col.addAssign(u.glow.mul(pow(mu, 60).mul(0.16).add(pow(mu, 12).mul(0.035))).mul(u.glowStrength).mul(u.sunVisible));
     }
-    return col;
+    // Project the cloud bank by view ray. The bottom of the texture stops above the photographed land.
+    const facing=rd.z.max(.24);
+    const sx=flat.x.mul(-.555).add(.506);
+    const sy=up.div(facing.mul(.65).add(.35)).mul(.822);
+    const band=smoothstep(.03,.24,sy).mul(smoothstep(.32,.44,sy).oneMinus());
+    const layers=smoothstep(.012,.205,sy).mul(.82).add(.18);
+    const flow=stormClock.mul(.056);
+    const drift=sin(flow).mul(.061).mul(layers);
+    const curl=sin(sx.mul(23).add(sy.mul(17)).add(stormClock.mul(.24))).mul(band).mul(.0027);
+    const coords=vec2(sx.add(drift).add(curl),sy.add(.609).add(curl.mul(.77)).min(.999));
+    const cloud=texture(stormMap,coords).rgb;
+    const beam=pow(mu,112).mul(1.65).add(.88);
+    const silver=cloud.mul(beam).mul(vec3(.94,1,1.14));
+    const body=mix(silver,vec3(.076,.109,.166),smoothstep(.342,.51,sy));
+    const front=smoothstep(.475,.717,rd.z).mul(smoothstep(-.012,.025,el));
+    const uvCloud=rd.xz.mul(float(355).div(rd.y.max(.125))).add(eye.xz.sub(vec2(38.886,1697))).mul(.4)
+      .sub(vec2(stormClock.mul(2.64),stormClock.mul(1.504)));
+    const shadow=foldsAt(uvCloud.x,uvCloud.y).mul(.0055).mul(smoothstep(.07,.22,el));
+    const squall=mix(col.mul(vec3(.53,.65,.82)),body.mul(shadow.add(1)),front);
+    const sunlit=smoothstep(.15,2.4,u.sunIntensity);
+    // The cloud silhouette survives dusk. Relight the scanned luminance in the local sky palette.
+    const luma=dot(cloud,vec3(.2126,.7152,.0722)).max(.0001);
+    const relief=pow(luma,.84).mul(1.63).clamp(0,1.3);
+    const cool=mix(u.cloudShade.mul(.38),u.mid.mul(1.28),relief);
+    const fringe=u.horizonSun.mul(pow(mu,24)).mul(relief).mul(.38);
+    const dusk=mix(cool.add(fringe),u.zenith,smoothstep(.342,.51,sy));
+    const veiled=mix(col.mul(.66),dusk,front.mul(.91));
+    const storm=mix(veiled,squall,sunlit);
+    const combined=mix(col,storm,knobs.overcast.mul(ground?smoothstep(0,.1,el):1));
+    const sky=(far||ground)?cloudBank(rd,combined,u.sunDir,mu,sunlit,far?((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?7:(window.jeepProfile==='phone')?14:32):((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?3:(window.jeepProfile==='phone')?5:10)):combined;
+    // Rain falling from the base of the storm gradually veils the highest two ranges.
+    const hills=far?ridges.paint(rd,sky,pixel):sky;
+    const folds=sin(flat.x.mul(25).add(stormClock.mul(.071))).mul(.009).add(sin(flat.x.mul(61)).mul(.003));
+    const rainVeil=smoothstep(.011,.115,el.add(folds)).mul(knobs.overcast).mul(.79);
+    const result=mix(hills,sky,rainVeil);
+    if(ground)return result;
+    const cone=dot(rd,sourceRay).clamp(0,1);
+    const flare=pow(cone,46).mul(.155).add(pow(cone,275).mul(.49)).add(.024);
+    return result.add(vec3(.38,.47,1.09).mul(flare).mul(cloud.mul(2.6).add(.51)).mul(flash));
   });
 
   const skyPixel = g(0.0009);          // radians across one pixel of the main view
@@ -219,10 +297,10 @@ export function createAtmosphere({ renderer, scene, textures }) {
   let envCooldown = 0;
   function refreshEnvironment() {
     if (!envTarget) {
-      envTarget = pmrem.fromScene(envScene, 0, 0.1, 10, { size: 256 });
+      envTarget = pmrem.fromScene(envScene, 0, 0.1, 10, { size: 512 });
       scene.environment = envTarget.texture;
     } else {
-      pmrem.fromScene(envScene, 0, 0.1, 10, { size: 256, renderTarget: envTarget });
+      pmrem.fromScene(envScene, 0, 0.1, 10, { size: 512, renderTarget: envTarget });
     }
   }
 
@@ -248,7 +326,7 @@ export function createAtmosphere({ renderer, scene, textures }) {
     u.glowStrength.value = p.glow;
     u.fogSun.value.copy(p.fogSun);
     u.fogAway.value.copy(p.fogAway);
-    u.fogDensity.value = p.fogDensity;
+    u.fogDensity.value = p.fogDensity * (1+1.85*u.sunVisible.value);
     u.valleyDensity.value = p.valleyDensity;
     u.cloudLit.value.copy(p.cloudLit);
     u.cloudShade.value.copy(p.cloudShade);
@@ -265,7 +343,7 @@ export function createAtmosphere({ renderer, scene, textures }) {
     hazeColor,
     aerialAt,
     skyReflect,
-    skyColor: skyVisible,
+    skyColor: skyVisible, driftMist,
     fogNode,
     dome,
     apply,
@@ -273,15 +351,15 @@ export function createAtmosphere({ renderer, scene, textures }) {
     refreshEnvironment,
     /** Once per frame, before rendering: the far ridges move with the camera. */
     follow(cameraTrue, camera, bufferHeight) {
-      ridges.follow(cameraTrue);
+      ridges.follow(cameraTrue);eye.value.copy(cameraTrue);
       skyPixel.value = (Math.tan((camera.fov * Math.PI) / 360) * 2) / Math.max(1, bufferHeight);
     },
     /** Re-filters the environment only when the hour has visibly moved. */
     update(dt, p, force = false) {
       envCooldown -= dt;
-      u.cloudShift.value.x += dt * 0.00042;
-      u.cloudShift.value.y += dt * 0.00017;
-      if (force || (envCooldown <= 0 && Math.abs(p.t - lastEnvT) > 0.012)) {
+      u.cloudShift.value.x += dt * 0.00042*stormRate;
+      u.cloudShift.value.y += dt * 0.00017*stormRate;
+      if (force || (envCooldown <= 0 && (Math.abs(p.t - lastEnvT) > 0.012 || (knobs.cloudSpeed.value>0 && flash.value===0)))) {
         refreshEnvironment();
         lastEnvT = p.t;
         envCooldown = 3.5;

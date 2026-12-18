@@ -1,3 +1,4 @@
+import {knobs} from '../look.js';
 // Vegetation: trees and bushes from the chunk data, plus grass, wheat, flowers and reeds near the camera.
 import { createFoliageAtlas, createBarkTexture } from './textures.js';
 import { PROTOS, buildPrototype } from './treegen.js';
@@ -21,7 +22,7 @@ export async function create(ctx) {
 
   const api = {
     update(frame) {
-      wind.uniforms.time.value = frame.time % 4096;
+      wind.uniforms.time.value=knobs.windTime.value % 4096;wind.uniforms.strength.value=knobs.gale.value;
       trees.update(frame);
       grass.update(frame);
       reeds.update(frame);

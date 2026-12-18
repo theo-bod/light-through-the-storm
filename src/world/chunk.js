@@ -1,3 +1,4 @@
+import {laneD} from '../world/fieldPath.js';
 // Builds the raw arrays for one streamed chunk. Runs in a worker; no three.js here.
 import { smoothstep, lerp } from '../core/math.js';
 import { hashFloat } from '../core/rng.js';
@@ -15,8 +16,18 @@ const HALF_COLUMNS = [
   782, 842, 906, 974, 1046, 1122, 1202, 1286, 1374, 1466, 1562, 1662, 1766, 1874, 1986, 2102, 2222, 2346, 2472,
   TERRAIN_HALF_W,
 ];
-export const COLUMNS = [...HALF_COLUMNS.slice(1).reverse().map((v) => -v), ...HALF_COLUMNS];
+export const COLUMNS = [...HALF_COLUMNS.slice(1).reverse().map((v) => -v), ...HALF_COLUMNS,
+    ...Array.from({length:289},(_,i)=>62+.041666666666666664*i).filter(x=>x!==63.5 && x!==69)
+  ].sort((a,b)=>a-b);
 
+let lightRoad=false;
+export function setFastRoad(){
+  if(lightRoad)return;
+  lightRoad=true;
+  const keep=COLUMNS.filter(x=>x<=62||x>=74||Math.round((x-62)*24)%2===0);
+  COLUMNS.splice(0,COLUMNS.length,...keep);
+}
+if((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true))setFastRoad();
 const HORIZON_STEPS = [7, 14, 24, 36, 52, 72, 98, 130, 170, 220, 285, 365, 465, 590, 740];
 
 // The planting of the opening shot, placed by hand: [z, metres from the line, kind, scale]. A broken line of
@@ -25,20 +36,7 @@ const HORIZON_STEPS = [7, 14, 24, 36, 52, 72, 98, 130, 170, 220, 285, 365, 465, 
 // hundred metres long, back and across the crop toward the camera. All stand beyond the train, so none can
 // ever come between the lens and the engine.
 const P = 'poplar', O = 'oak';
-const OPENING_TREES = [
-  // along the lane: clumps of poplars, a spreading oak here and there, and open gaps between. The tall
-  // ones are spaced so that their shadows cross the near wheat while the opening plays.
-  [1649, 25.8, P, 0.5], [1652.5, 27.4, P, 0.38], [1681, 25.0, O, 0.62], [1706, 24.4, P, 0.7], [1709.5, 26.8, P, 0.46],
-  [1724, 15.5, P, 0.42], [1731, 24.6, P, 0.97], [1736, 26.4, P, 0.56], [1740, 23.6, P, 0.55], [1749, 24.4, P, 0.9],
-  [1759, 25.8, P, 0.5], [1774, 24.6, P, 0.9], [1789, 24.6, P, 0.62], [1798, 26.0, P, 0.9], [1815, 24.2, P, 0.95],
-  [1837, 26.4, O, 0.55], [1850, 24.4, P, 0.86], [1856, 26.2, P, 0.58], [1866, 24.6, P, 0.94],
-  [1886, 25.6, O, 0.66], [1907, 24.5, P, 0.88], [1924, 26.3, P, 0.52], [1928, 24.7, P, 0.72], [1957, 26.8, O, 0.72],
-  [1975, 24.4, P, 0.78], [1979, 26.1, P, 0.56], [2006, 25.0, P, 0.64], [2031, 26.5, O, 0.6],
-  [2050, 24.6, P, 0.74], [2054, 25.9, P, 0.5],
-  // standard trees in the far hedge
-  [1668, 61.5, O, 0.6], [1717, 62.0, O, 0.5], [1760, 60.9, O, 0.72], [1842, 62.4, O, 0.52],
-  [1926, 61.2, O, 0.66], [2014, 61.8, O, 0.58],
-];
+export const OPENING_TREES = [[1562, -19.6, "oak", 0.983], [1569.0, -26.3, "oak", 0.56], [1580, -19.59, "oak", 0.865], [1594, -19.79, "oak", 1.068], [1597.0, -27.11, "oak", 0.83], [1635, -19.02, "poplar", 1.11], [1640.0, -27.4, "oak", 0.75], [1648, -19.74, "oak", 1.133], [1691, -20.59, "oak", 1.019], [1713, -19.59, "oak", 0.997], [1718.0, -27.92, "oak", 0.73], [1765, -21.35, "oak", 1.071], [1778, -18.91, "poplar", 0.803], [1783.0, -24.65, "oak", 0.84], [1792, -20.24, "oak", 0.913], [1836, -18.2, "oak", 1.025], [1842.0, -24.55, "oak", 0.66], [1864, -19.19, "oak", 1.095], [1881.0, -26.36, "oak", 0.68], [1902, -20.26, "poplar", 0.856], [1925.0, -27.24, "oak", 0.83], [1932, -18.15, "oak", 1.05], [1971.0, -27.75, "oak", 0.8], [1998, -20.37, "oak", 1.055], [2002.0, -27.24, "oak", 0.56], [2011, -17.66, "oak", 0.792], [2018.0, -26.83, "oak", 0.82], [2024, -16.71, "oak", 1.042], [2027.0, -27.39, "oak", 0.92], [2043, -16.82, "oak", 0.905], [2059, -18.49, "poplar", 0.93], [2063.0, -25.17, "oak", 0.78], [2072, -19.06, "oak", 1.017], [2077.0, -27.26, "oak", 0.73], [2095, -16.44, "oak", 0.966], [1556, 14.52, "scrub", 0.9], [1557, 15.21, "scrub", 0.632], [1558, 12.83, "scrub", 0.592], [1559, 14.68, "scrub", 0.43], [1560, 12.71, "scrub", 1.071], [1562, 14.31, "scrub", 1.002], [1563, 15.23, "scrub", 0.63], [1565, 12.86, "scrub", 0.673], [1566, 14.81, "scrub", 0.523], [1568, 12.83, "scrub", 0.971], [1569, 15.19, "scrub", 0.536], [1572, 13.81, "scrub", 0.889], [1573, 15.43, "scrub", 0.485], [1575, 13.79, "scrub", 0.818], [1576, 14.61, "scrub", 0.565], [1578, 12.68, "scrub", 0.913], [1579, 15.24, "scrub", 0.323], [1580, 13.44, "scrub", 0.58], [1583, 12.72, "scrub", 0.969], [1584, 15.46, "scrub", 0.39], [1585, 14.01, "scrub", 0.975], [1589, 13.47, "scrub", 0.789], [1592, 14.34, "scrub", 0.818], [1593, 14.97, "scrub", 0.545], [1594, 13.79, "scrub", 0.636], [1595, 15.22, "scrub", 0.637], [1596, 13.66, "scrub", 0.961], [1982, 13.39, "scrub", 0.919], [1983, 14.93, "scrub", 0.562], [1984, 14.07, "scrub", 0.94], [1985, 14.98, "scrub", 0.554], [1987, 12.66, "scrub", 0.554], [1990, 14.27, "scrub", 0.678], [1992, 13.8, "scrub", 0.594], [1993, 14.87, "scrub", 0.452], [1995, 13.3, "scrub", 0.99], [1998, 14.36, "scrub", 0.807], [1999, 15.04, "scrub", 0.623], [2002, 13.94, "scrub", 0.843], [2003, 14.64, "scrub", 0.575], [2015, 12.79, "scrub", 0.601], [2016, 14.73, "scrub", 0.619], [2017, 14.02, "scrub", 1.011], [2018, 14.55, "scrub", 0.453], [2021, 13.09, "scrub", 0.855], [2025, 14.01, "scrub", 1.015], [2028, 13.18, "scrub", 0.676], [2031, 14.11, "scrub", 0.636], [2032, 14.9, "scrub", 0.33], [2034, 13.62, "scrub", 0.987], [2037, 12.87, "scrub", 0.917], [2039, 14.01, "scrub", 0.763], [2041, 13.13, "scrub", 0.88], [2042, 14.74, "scrub", 0.509], [2045, 12.96, "scrub", 0.787], [2046, 15.43, "scrub", 0.342], [2048, 12.62, "scrub", 0.963], [2050, 13.38, "scrub", 0.848], [2051, 14.92, "scrub", 0.373], [2054, 13.92, "scrub", 0.544], [2057, 14.19, "scrub", 0.779], [2058, 14.66, "scrub", 0.537], [2060, 14.05, "scrub", 0.961], [2063, 12.71, "scrub", 0.809], [2064, 14.71, "scrub", 0.45], [2067, 13.35, "scrub", 0.531], [2070, 14.55, "scrub", 0.83], [2072, 12.68, "scrub", 0.804], [2073, 15.16, "scrub", 0.325], [2080, 13.64, "scrub", 1.006], [2081, 15.41, "scrub", 0.431], [2083, 14.25, "scrub", 0.988], [2084, 15.44, "scrub", 0.598], [2087, 14.12, "scrub", 0.869], [2088, 15.14, "scrub", 0.621], [2091, 14.31, "scrub", 0.905], [2092, 15.08, "scrub", 0.34], [2095, 12.69, "scrub", 0.632], [2098, 14.26, "scrub", 0.569], [1901, 118, "oak", 0.6], [1910, 123, "oak", 0.53]];
 
 function rowsFor(world, z0, z1) {
   const rows = [];
@@ -78,7 +76,15 @@ function buildTerrain(world, z0, z1) {
     }
   }
 
-  const count = nr * nc;
+  const first=COLUMNS.indexOf(62),last=COLUMNS.indexOf(74),span=last-first+1;
+  const cuts=lightRoad?15:30, strips=new Map();
+  let count=nr*nc;
+  for(let j=0;j<nr-1;j++){
+    if(rows[j].z>=1545 && rows[j+1].z<=2110 && Math.abs(rows[j+1].z-rows[j].z-ROW_STEP)<1e-5){
+      strips.set(j,count);
+      count+=(cuts-1)*span;
+    }
+  }
   const position = new Float32Array(count * 3);
   const normal = new Float32Array(count * 3);
   const color = new Float32Array(count * 3);
@@ -150,18 +156,65 @@ function buildTerrain(world, z0, z1) {
     }
   }
 
+  const vid=(j,k,i)=>k===0?j*nc+i:k===cuts?(j+1)*nc+i:strips.get(j)+(k-1)*span+i-first;
+  const sample={depth:-.04};
+  for(const [j,start] of strips){
+    for(let k=0;k<=cuts;k++){
+      const t=k/cuts,z=rows[j].z+t*ROW_STEP, cx=track.X(z);
+      for(let i=first;i<=last;i++){
+        const a=j*nc+i,b=a+nc,v=vid(j,k,i);
+        if(k>0 && k<cuts){
+          for(const [arr,size] of [[color,3],[weights,4],[extra,4],[furrows,2],[normal,3]]){
+            for(let c=0;c<size;c++)arr[v*size+c]=lerp(arr[a*size+c],arr[b*size+c],t);
+          }
+        }
+        const seam=i===first||i===last;
+        const x=seam?lerp(position[3*a],position[3*b],t):cx+COLUMNS[i];
+        sample.depth=-.04;
+        const y=seam?lerp(position[3*a+1],position[3*b+1],t):terrain.height(x,z,true,sample);
+        position[3*v]=x;position[3*v+1]=y;position[3*v+2]=z-z0;
+        minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+        // Drilled field rows vanish here. Negative direction stores signed head in metres.
+        if(!seam && sample.depth>-.04)furrows[2*v+1]=-(.04+sample.depth);
+        else if(!seam && Math.abs(COLUMNS[i]-laneD(z))<1.53)furrows[2*v+1]=0;
+      }
+    }
+  }
+  for(const [j] of strips){
+    for(let k=0;k<=cuts;k++){
+      if(k===cuts && strips.has(j+1))continue;
+      for(let i=first+1;i<last;i++){
+        const v=vid(j,k,i)*3,l=v-3,r=v+3;
+        const m=3*(k?vid(j,k-1,i):strips.has(j-1)?vid(j-1,cuts-1,i):vid(j,k,i));
+        const p=3*vid(j,Math.min(k+1,cuts),i);
+        const gx=(position[r+1]-position[l+1])/(position[r]-position[l]);
+        const gz=(position[p+1]-position[m+1]-gx*(position[p]-position[m]))/(position[p+2]-position[m+2]);
+        const len=Math.hypot(gx,1,gz);
+        normal[v]=-gx/len;normal[v+1]=1/len;normal[v+2]=-gz/len;
+      }
+    }
+  }
   // Three index ranges: far left wing, the near strip (which casts shadows), far right wing.
   const nearA = COLUMNS.findIndex((d) => d >= -NEAR_STRIP);
   let nearB = nc - 1;
   while (COLUMNS[nearB] > NEAR_STRIP) nearB--;
   const parts = [[0, nearA], [nearA, nearB], [nearB, nc - 1]].map(([from, to]) => {
-    const indices = new Uint32Array((nr - 1) * (to - from) * 6);
+    const detailed=from<=first && to>=last;
+    const indices=new Uint32Array(((nr-1)*(to-from)+(detailed?strips.size*(cuts-1)*(span-1):0))*6);
     const box = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
     let n = 0;
     for (let j = 0; j < nr - 1; j++) {
       const isFace = rows[j + 1].portalPair;
       for (let i = from; i < to; i++) {
         if (isFace && COLUMNS[i] >= -PORTAL_HALF_W - 0.01 && COLUMNS[i + 1] <= PORTAL_HALF_W + 0.01) continue;
+        if(detailed && i>=first && i<last && strips.has(j)){
+          for(let k=0;k<cuts;k++){
+            const l=vid(j,k,i),h=vid(j,k+1,i);
+            indices[n++]=l;indices[n++]=h;indices[n++]=l+1;
+            indices[n++]=l+1;indices[n++]=h;indices[n++]=h+1;
+          }
+          continue;
+        }
         const a = j * nc + i, b = a + nc, c = a + 1, d = b + 1;
         indices[n++] = a; indices[n++] = b; indices[n++] = c;
         indices[n++] = c; indices[n++] = b; indices[n++] = d;
@@ -176,6 +229,7 @@ function buildTerrain(world, z0, z1) {
         }
       }
     }
+    if(detailed && strips.size){box[1]=minY;box[4]=maxY;}
     return { indices: indices.slice(0, n), box };
   });
   /** Baked skyline tangent at any (d, z) in the chunk, for things that grow on the ground. */
@@ -191,7 +245,7 @@ function buildTerrain(world, z0, z1) {
     const at = (r, c) => extra[(r * nc + c) * 4 + 3];
     return lerp(lerp(at(j, lo), at(j, hi), tx), lerp(at(j + 1, lo), at(j + 1, hi), tx), tz);
   }
-  return { mesh: { position, normal, color, weights, extra, furrows, parts, minY, maxY }, horizonAt };
+  return { mesh: { position, normal, color, weights, extra, furrows, parts, minY, maxY, baseRows:nr, laneRows:Array.from(strips), first, last, cuts }, horizonAt };
 }
 
 /** Height, crop masks and colour on a regular strip along the line, read by the grass and wheat shaders. */
@@ -291,8 +345,14 @@ function buildTrees(world, z0, z1) {
   }
 
   function add(x, h, z, d, type, scale, key) {
+    if(z>1620&&z<2710){
+      const steppe=smoothstep(1620,1710,z)*smoothstep(2710,2320,z);
+      if(hashFloat(key,36)<steppe*.65)return;
+      scale*=1-.49*steppe;
+    }
     // The lineside fence runs about ten metres out: no bush grows through it.
     if (type === TREE.BUSH && Math.abs(d) < 14.6) return;
+    if (z>1545 && z<2110 && Math.abs(x-track.X(z)-68)<(type===TREE.BUSH?38:63)) return;
     if (type !== TREE.BUSH && lakeView(z, d)) {
       if (hashFloat(key, 4) > 0.2) return;
       type = TREE.BUSH;
@@ -394,7 +454,7 @@ function buildTrees(world, z0, z1) {
       if (hashFloat(key, 23) > 0.86) continue;
       const h = terrain.height(jx, jz, false);
       const dd = jx - track.X(jz);
-      if (blocked(jx, jz, h, dd) || terrain.townInfluence(jx, jz)) continue;
+      if (inOpeningField(jz,dd) && Math.abs(dd-68)<55) continue; if (blocked(jx, jz, h, dd) || terrain.townInfluence(jx, jz)) continue;
       const slope = Math.abs(terrain.height(jx + 3, jz, false) - h) / 3;
       if (slope > 0.4) continue;
       const roll = hashFloat(key, 24);
@@ -411,8 +471,8 @@ function buildTrees(world, z0, z1) {
     const x = track.X(z) + d;
     const key = 90001 + i;
     list.push({
-      x, y: terrain.height(x, z, false) - 0.12, z, d, type: kind === O ? TREE.OAK : TREE.POPLAR, scale,
-      yaw: hashFloat(key, 1) * Math.PI * 2, tint: 0.25 + 0.6 * hashFloat(key, 2), seed: kind === O ? 0.0075 : 0.0101,
+      x, y: terrain.height(x, z, false) - 0.12, z, d, type: kind==='scrub'?TREE.BUSH:kind===O?TREE.OAK:TREE.POPLAR, scale,
+      yaw: z===1787?.08:hashFloat(key, 1)*Math.PI*2, tint: 0.25 + 0.6 * hashFloat(key, 2), seed: z===1787?.01045:hashFloat(key,3),
     });
   }
 

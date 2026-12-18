@@ -131,7 +131,7 @@ export function createLoco(graph, { consist, random, record }) {
     const f = consist.vehicles[0].forward;
     state.doppler = S.interior ? 1 : dopplerFactor(-((f.x * S.v - L.vx) * rel.ux + (f.y * S.v - L.vy) * rel.uy + (f.z * S.v - L.vz) * rel.uz));
 
-    const gain = (S.interior ? 0.4 : attenuate(rel.d, 20, 1.16) * 1.3 + 0.045) * S.hidden[0] * (1 + 0.22 * S.tunnel);
+    const gain = (S.interior ? 0.4 : attenuate(rel.d, 23, 1.38) * 1.26) * S.hidden[0] * (1 + 0.22 * S.tunnel);
     const cutoff = Math.min(occlusionCutoff(S.hidden[0]), airCutoff(rel.d, rel.front, 42, 750) * (0.34 + 0.66 * state.effort));
     ramp(level.gain, gain, S.now, S.tau);
     ramp(tone.frequency, Math.max(800, cutoff), S.now, S.tau);

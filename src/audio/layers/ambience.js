@@ -67,25 +67,7 @@ export function createAmbience(graph, { random, record }) {
   let nextOwl = null;
   const last = {};
 
-  function sing(species, S, delay = 0.02) {
-    const list = buffers.birds[species];
-    let pick = Math.floor(random() * list.length);
-    if (pick === last[species]) pick = (pick + 1) % list.length;
-    last[species] = pick;
-    const near = random() < 0.18;
-    const reach = near ? 0.9 : 0.25 + random() * 0.42;        // how close this one happens to be
-    const source = audio.createBufferSource();
-    source.buffer = list[pick];
-    source.playbackRate.value = 0.955 + random() * 0.09;
-    const side = graph.panner(graph.buses.birds, clamp(random() * 1.7 - 0.85, -0.85, 0.85));
-    const gain = graph.gain(LOUDNESS[species] * reach, side);
-    const far = graph.filter('lowpass', near ? 9000 : 2400 + reach * 6000, 0.6, gain);
-    source.connect(far);
-    source.onended = () => { far.disconnect(); gain.disconnect(); side.disconnect(); };
-    source.start(S.now + delay);
-    record?.({ type: 'bird', species, when: S.now + delay });
-  }
-
+  function sing() {}
   function update(S) {
     // ---- wind
     const inside = S.interior;
@@ -116,33 +98,6 @@ export function createAmbience(graph, { random, record }) {
     const swell = 0.82 + 0.18 * drift(S.now * 0.21, 33);
     ramp(cricketGain.gain, 0.19 * dusk * swell * (inside ? 0.7 : 1), S.now, 0.4);
 
-    // ---- birds
-    const openAir = 1 - S.tunnel;
-    ramp(graph.wildGain.gain, openAir * openAir * (inside ? 0.8 : 1), S.now, S.tau < 0.05 ? S.tau : 0.2);
-    const cast = birdCast(S.t, S.biome, S.openFields);
-    if (nextBird === null) nextBird = S.now + 0.8;
-    if (S.now >= nextBird) {
-      let total = 0;
-      for (const [name, weight] of Object.entries(cast)) if (name !== 'owl') total += weight;
-      const busy = clamp(total / 2.6 + 0.25 * S.biome.pine, 0, 1.2);
-      nextBird = S.now + (0.5 - Math.log(1 - random() * 0.98) * 1.5) / Math.max(0.15, busy);
-      if (total > 0.04 && S.tunnel < 0.4) {
-        let roll = random() * total;
-        for (const [name, weight] of Object.entries(cast)) {
-          if (name === 'owl') continue;
-          roll -= weight;
-          if (roll <= 0) { sing(name, S); break; }
-        }
-      }
-    }
-    if (cast.owl > 0.05) {
-      if (nextOwl === null) nextOwl = S.now + 3 + random() * 7;
-      if (S.now >= nextOwl) {
-        nextOwl = S.now + 17 + random() * 22;
-        if (S.tunnel < 0.3) sing('owl', S);
-      }
-    } else nextOwl = null;
   }
-
   return { update, sing };
 }

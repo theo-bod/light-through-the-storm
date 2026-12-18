@@ -3,6 +3,7 @@
 import { CAMERA_COACH } from '../train/consist.js';
 import { TUNNEL_CROWN } from '../world/config.js';
 import { smoothstep, clamp } from '../core/math.js';
+import { createJeepSound } from './jeep.js';
 import { createGraph } from './graph.js';
 import { createListener, attenuate, ramp } from './spatial.js';
 import { random as seeded } from './dsp.js';
@@ -28,6 +29,7 @@ export function createEngine(audio, { bank, world, consist, output = audio.desti
   const { track, terrain, layout } = world;
   const shared = { world, consist, random, record };
 
+  const jeepSound=createJeepSound(graph);
   const rails = createRails(graph, shared);
   const loco = createLoco(graph, shared);
   const rolling = createRolling(graph, shared);
@@ -193,6 +195,7 @@ export function createEngine(audio, { bank, world, consist, output = audio.desti
     ramp(graph.ambGain.gain, glass ? 0.5 : 1, now, S.tau);
 
     S.running = speed > 0.35 && now >= hold;
+    jeepSound(frame,listener,consist.vehicles[0].position,nearest);
     rails.update(S);
     loco.update(S);
     rolling.update(S);

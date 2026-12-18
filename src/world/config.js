@@ -10,7 +10,7 @@ export const LAYOUT_BEGIN_Z = -2000;
 // The first view is composed like a film set: standing wheat from the cinders out on the near side; on the
 // sun side a strip of wheat, a lane with a broken line of poplars whose long shadows rake back across the
 // field, a green crop and a hedge. Lateral figures are metres from the line (+ is the sun side).
-export const OPENING_STRETCH = { z0: 1545, z1: 2110, near: -78, lane: 25, green: 38, hedge: 60.5, far: 64 };
+export const OPENING_STRETCH = { z0: 1545, z1: 2110, near: -78, lane: 68, green: 108, hedge: 121, far: 149 };
 
 // One sun drives sky, light, shadows, haze, water glitter and the baked terrain horizon shadows.
 // Azimuth is measured from +Z (direction of travel) toward +X. Only elevation changes over time.

@@ -59,5 +59,9 @@ export function lightSmoke(u, params, atmosphere) {
     lerp(lerp(0.55, 0.54, evening), 0.9, dusk),
   );
 
+  const overcast=smoothstep(.64,3.8,params.sunIntensity);
+  u.core.value.lerp(tmp.setRGB(.63,.68,.81),overcast*.64);
+  u.belly.value.lerp(tmp.setRGB(.52,.56,.67),overcast*.68);
+  u.rim.value.multiplyScalar(1-.21*overcast);
   u.glow.value.setRGB(1.0, 0.38, 0.08).multiplyScalar(0.55);
 }

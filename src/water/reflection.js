@@ -16,7 +16,7 @@ const FOG_FOLD = 0.8;             // see the note on haze in the mirrored pass
 
 export function createReflection(ctx) {
   const { camera, LAYER, world } = ctx;
-  const node = reflector({ resolutionScale: 0.5, bounces: false });
+  const node = reflector({ resolutionScale: (window.jeepProfile==='phone')?0.35:0.5, bounces: false });
   node.target.rotateX(-Math.PI / 2);          // the mirror normal is the target's local +Z, i.e. world up
   node.target.position.set(0, -1000, 0);
   node.target.updateMatrixWorld(true);
@@ -31,8 +31,10 @@ export function createReflection(ctx) {
   // washed-out, brown mirror). Lowering the mist floor by most of the camera's height above the water for
   // just this pass makes the straight mirrored ray collect about as much haze as the real folded one.
   const mist = ctx.atmosphere.uniforms.valleyBase;
+  let phoneTick = 0;
   base.updateBefore = (frame) => {
-    if (frame.camera !== camera || !(state.forced || (state.enabled && state.allowed))) return undefined;
+    if ((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true) || frame.camera !== camera || !(state.forced || (state.enabled && state.allowed))) return undefined;
+    if ((window.jeepProfile==='phone') && !state.forced && (phoneTick++ & 1)) return undefined;
     state.renders++;
     const floor = mist.value;
     mist.value = floor - FOG_FOLD * Math.max(0, camera.position.y - node.target.position.y) * (state.forced ? 0 : 1);
@@ -109,7 +111,7 @@ export function createReflection(ctx) {
     state,
     setLevel,
     /** Returns the body that should own the mirror this frame, or null. */
-    choose(bodies, frame, current, snap) {
+    choose(bodies, frame, current, snap) { if((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)) return null;
       camera.updateMatrixWorld();
       viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem, camera.reversedDepth);

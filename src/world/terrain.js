@@ -1,3 +1,4 @@
+import {laneD} from '../world/fieldPath.js';
 // Terrain: rolling base country, then the set-piece landforms (ridge, valley, rivers, lakes, town sites),
 // then the railway earthworks. Also answers "what grows here" for colouring and planting.
 // Pure JS: runs identically on the main thread and in the chunk workers.
@@ -76,7 +77,12 @@ export function createTerrain(layout, track, noise) {
   // ---- landforms ----
   function base(x, z, d, trackY, detail) {
     const ad = Math.abs(d);
-    let h = trackY - 1.1;
+    let h=trackY-1.1;
+    if(z>1990&&z<3300&&ad>64){
+      const elevation=smoothstep(64,230,ad)*smoothstep(1990,2280,z)*smoothstep(3300,2970,z);
+      const fold=noise.fbm(x/214,z/167,3);
+      h+=elevation*(11+26*fold+5*noise.noise2(x/83,z/68));
+    }
     h += lerp(2.4, 31, smoothstep(30, 520, ad)) * noise.fbm(x / 290, z / 290, detail ? 4 : 3) * 1.5;
     h += lerp(0.8, 5.5, smoothstep(14, 280, ad)) * noise.fbm(x / 78 + 5.1, z / 78 - 2.7, detail ? 3 : 2) * 1.3;
     if (detail) h += 0.16 * noise.noise2(x / 11, z / 11) + 0.05 * noise.noise2(x / 3.3, z / 3.3);
@@ -86,7 +92,7 @@ export function createTerrain(layout, track, noise) {
       const gate = smoothstep(-0.4, 0.4, noise.noise2(x / 1900 + 11, z / 1900 - 4));
       // Ease off the sharpest crests: a lone spike on the coarse far mesh reads as a pyramid.
       const crest = noise.ridged(x / 840, z / 840, detail ? 4 : 3);
-      h += far * (18 + 235 * (crest > 0.46 ? 0.46 + (crest - 0.46) * 0.45 : crest) * gate);
+      h += (1-.81*smoothstep(1450,1770,z)*smoothstep(3430,2440,z))*far * (18 + 235 * (crest > 0.46 ? 0.46 + (crest - 0.46) * 0.45 : crest) * gate);
     }
     return h;
   }
@@ -259,7 +265,47 @@ export function createTerrain(layout, track, noise) {
   }
 
   /** Final ground height including cuttings and embankments. */
-  function height(x, z, detail = true) {
+  const levels=new Map();
+  const rain=0.74;
+  // List connected scoops by metre. Adjacent depressions in a pool have a common spill height.
+  const pools=new Map();
+  function pool(side,center,cut,lip,bays){
+    const p={side,center,cut,lip,bays};
+    for(const [dz,outward,rx,rz] of bays){
+      for(let m=Math.floor(center+dz-rz*1.6-.25);m<=Math.floor(center+dz+rz*1.6+.25);m++){
+        const key=side*m;
+        if(!pools.has(key))pools.set(key,[]);
+        const list=pools.get(key);
+        if(!list.includes(p))list.push(p);
+      }
+    }
+  }
+  // An eroded shelf at left, a few hoof-sized pockets opposite, then a stretch of exposed clay.
+  pool(1,1703.82,.076,.008,[[0,.047,.355,1.04],[-.65,.27,.249,.46],[.77,-.085,.137,.69],[.43,.31,.14,.27],[-1.42,.09,.133,.28]]);
+  pool(-1,1702.98,.044,-.005,[[0,-.074,.164,.49],[.44,.024,.114,.34],[1.13,-.056,.109,.49]]);
+  pool(1,1706.74,.04,-.008,[[0,-.09,.135,.32],[.55,.064,.148,.48],[1.19,.01,.115,.41]]);
+  pool(-1,1706.54,.059,.002,[[0,.02,.192,.84],[.46,-.185,.184,.38],[-.68,.112,.147,.31],[1.3,-.03,.122,.18]]);
+  pool(1,1711.35,.043,-.004,[[0,-.01,.167,.53],[.58,.093,.092,.26]]);
+  pool(-1,1716.74,.073,.011,[[0,.094,.319,1.5],[-.93,-.132,.227,.79],[1.15,.019,.212,.53]]);
+  pool(1,1722.37,.055,.001,[[0,.023,.255,.81],[.22,.21,.156,.23]]);
+  for(const side of [-1,1]){
+    let seed=side>0?65739:19311;
+    const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+    for(const [a,b] of [[1555,1695],[1728,2097]]){
+      for(let z=a+3*random();z<b;){
+        const scale=random(), reach=.32+1.79*scale*scale, width=.12+.21*random(), offset=(random()-.45)*.18;
+        const bays=[[0,offset,width,reach]];
+        const count=1+Math.floor(random()*4);
+        for(let i=0;i<count;i++){
+          bays.push([(random()-.5)*reach*2.7,offset+(random()-.4)*.43,width*(.36+.56*random()),.16+random()*reach*.57]);
+        }
+        pool(side,z,.035+.041*random(),.022*random()-.012,bays);
+        z+=reach*1.8+2.6+10.5*random()**1.5;
+      }
+    }
+  }
+  const wheelShift=z=>.108*Math.sin(z*.191)+.049*Math.sin(z*.53);
+  function height(x, z, detail=true, sample=null, raw=false) {
     const h = natural(x, z, detail);
     const rough = Math.abs(x - track.X(z));
     if (rough > 130) return h;
@@ -280,7 +326,65 @@ export function createTerrain(layout, track, noise) {
     }
     const lin01 = saturate((ad - 3.1) / width);
     const t = lerp(lin01, lin01 * lin01 * (3 - 2 * lin01), 0.55);
-    return lerp(formation, h, t);
+    const distX=x-track.X(z);
+    const open=smoothstep(1545,1630,z)*smoothstep(2110,2000,z)*smoothstep(9,53,distX)*smoothstep(130,100,distX);
+    const crest=formation+4.55+2.35*Math.cos((z-1691)*.032)+.81*Math.sin((distX-68)*.059+(z-1697)*.013)
+      +.22*noise.noise2(x*.044,z*.045);
+    const baseY=lerp(lerp(formation,h,t),crest,open);
+    if(raw||z<1545||z>2110||rough<62||rough>74||x<track.X(z))return baseY;
+    const dx=rough-laneD(z), w=dx-wheelShift(z), side=w<0?-1:1;
+    const e=Math.abs(w)-.685, d=Math.abs(e), path=Math.abs(w);
+    const fade=smoothstep(2.84,1.8,Math.abs(dx))*smoothstep(1545,1555,z)*smoothstep(2110,2100,z);
+    if(!fade)return baseY;
+    const n=(sx,sz)=>noise.noise2(dx*sx+13.8,z*sz);
+    const churn=n(5.2,2.7), lumps=n(10.3,6.1), windrow=n(2.1,.64);
+    const rutWidth=.245+.052*windrow+.036*churn;
+    if(sample)sample.mud=fade*Math.max(0,1-d/(rutWidth+.115))*Math.min(1,.76+churn*.44);
+    const foot=Math.exp(-((d/rutWidth)**2)), lip=Math.exp(-(((d-rutWidth-.06)/.092)**2));
+    const mound=.053-.012*dx*dx-.023*smoothstep(1.48,2.25,path);
+    const crown=mound+.011*windrow+.009*n(1.1,.95);
+    const clay=crown-foot*(.062+.012*Math.sin(z*.67+dx))+.023*lip;
+    const clods=Math.max(0,n(8.7,6.45)+.31*churn-.15);
+    const cleat=Math.max(0,Math.sin(30*z+10*Math.abs(e)+.44*lumps)-.51);
+    const roughness=(.016*churn+.012*lumps+.007*n(13,8))*(.57+.56*foot+.79*lip)
+      +.032*clods*(lip+.29*foot)-.016*cleat*foot;
+    // The first two wet wheel cuts have compressed tread and pushed-up shoulders.
+    const nearStart=smoothstep(1696,1702,z)*smoothstep(1722,1711,z);
+    const squeezed=nearStart*(.012*lip+.005*foot)*(lumps+.8*churn)
+      +nearStart*(.024*lip*clods-.006*foot*cleat);
+    let floorY=baseY+(clay+roughness+squeezed)*fade;
+    if(d>.607||fade<.99)return floorY;
+    const list=pools.get(side*Math.floor(z));
+    if(!list)return floorY;
+    const across=e+.081*windrow+.034*churn+.022*lumps;
+    const along=z+.155*n(2.17,1.77)+.069*churn;
+    let hollow=0,chosen=null;
+    for(const p of list){
+      for(const [dz,off,rx,rz] of p.bays){
+        const v=(along-p.center-dz)/rz;
+        if(Math.abs(v)>1.43)continue;
+        const r=(across-off)/rx+v*.235;
+        const value=smoothstep(1.34,.026,r*r+v*v+.33*lumps+.18*churn);
+        if(value>hollow){hollow=value;chosen=p;}
+      }
+    }
+    if(!chosen)return floorY;
+    const {center,cut}=chosen;
+    if(!levels.has(chosen)){
+      const cx=track.X(center)+laneD(center)+wheelShift(center)+side*.685;
+      levels.set(chosen,height(cx,center,true,null,true));
+    }
+    const datum=levels.get(chosen), edge=smoothstep(.03,.81,hollow);
+    // A few clay ridges and small emergent gravel bars divide the mirrored patches.
+    const island=.046*smoothstep(.23,.71,n(4.35,3.98)+.24*churn);
+    floorY+=edge*(Math.max(-.075,Math.min(.075,datum-baseY))-cut+island-.026*lip);
+    const level=datum-.056+.054*rain+chosen.lip;
+    const head=Math.min(level-floorY,.091*hollow-.019,.065);
+    if(sample && rain>0){
+      sample.depth=Math.max(-.04,head);
+      return floorY+Math.max(0,head);
+    }
+    return floorY;
   }
 
   // ---- water ----
@@ -313,7 +417,7 @@ export function createTerrain(layout, track, noise) {
     const ends = Math.min(z - o.z0, o.z1 - z);
     const sunSide = d >= 0;
     const green = d >= o.green;
-    const toLane = Math.abs(d - o.lane), toGreen = Math.abs(d - o.green), toHedge = Math.abs(d - o.hedge);
+    const toLane = Math.abs(d - laneD(z)), toGreen = Math.abs(d - o.green), toHedge = Math.abs(d - o.hedge);
     field.id = green ? -3 : sunSide ? -2 : -1;
     field.kind = green ? 5 : 0;
     field.tint = green ? 0.45 : sunSide ? 0.28 : 0.8;
@@ -395,6 +499,11 @@ export function createTerrain(layout, track, noise) {
     // Foothill forests with ragged edges, thinning above the tree line.
     const hills = smoothstep(430, 760, ad) * smoothstep(-0.18, 0.2, noise.fbm(x / 420, z / 420, 2));
     f = Math.max(f, hills * 0.92);
+    if(z>1950&&z<3280){
+      const broken=noise.fbm(x/123+2.7,z/92,3)+.29*noise.noise2(x/32,z/28);
+      const opening=smoothstep(1950,2180,z)*smoothstep(3280,2860,z);
+      f*=1-opening*.91*smoothstep(-.05,.39,broken);
+    }
     const above = h - track.Y(z);
     f *= smoothstep(205, 135, above + 45 * noise.noise2(x / 160, z / 160));
     f *= smoothstep(1.25, 0.8, slope);
@@ -547,6 +656,17 @@ export function createTerrain(layout, track, noise) {
       mix3(c, c, COL.cinder, cinder);
       e[0] = cinder; w[0] *= 1 - cinder; w[1] *= 1 - cinder;
       rows *= 1 - cinder;
+    }
+    if(opening && Math.abs(d-laneD(z))<5) {
+      const t=Math.abs(d-laneD(z));
+      const vergeMask=smoothstep(3.92,2.77,t);
+      const clear=smoothstep(.37,.105,Math.abs(t-.685));
+      mix3(c,c,[.058,.096,.014],vergeMask);
+      mix3(c,c,COL.road,clear);
+      w[1]*=1-vergeMask;
+      w[0]=lerp(w[0],1-clear,vergeMask);
+      e[2]=Math.max(e[2],clear);
+      rows*=1-vergeMask;
     }
     // The headland: round the edge of a field the drill has turned and run the other way.
     if (out.f) { out.f[0] = rows; out.f[1] = fld.id > 0 || fld.id < -3 ? (fld.edge < 10 ? 1 - fld.row : fld.row) : fld.row; }

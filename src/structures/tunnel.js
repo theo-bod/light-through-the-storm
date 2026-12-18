@@ -26,11 +26,11 @@ export function* buildTunnel({ helpers, materials }, seg, emit) {
   const zRef = Math.round((a + b) / 2);
 
   // the way out first: it is what the exit shot looks at, should a cut arrive before the whole is built
-  yield* buildPortal({ helpers, materials }, seg, emit, b, 1, zRef);
+  yield* buildPortal({ helpers, materials }, seg, emit, a, -1, zRef);
   yield;
   yield* buildLining(materials, track, a, b, zRef, emit);
   yield;
-  yield* buildPortal({ helpers, materials }, seg, emit, a, -1, zRef);
+  yield* buildPortal({ helpers, materials }, seg, emit, b, 1, zRef);
 }
 
 function* buildPortal({ helpers, materials }, seg, emit, zp, out, zRef) {
@@ -653,7 +653,7 @@ function* buildTurf(helpers, zp, out, zRef) {
         if (corners.every((q) => q.vals.aTurf[0] <= 0.02)) continue;
         const ids = corners.map((q) => w.vert(q.p, q.n, q.uv[0], q.uv[1], q.vals));
         // the same diagonal as the terrain's: from the next row to the next column outward on the +x side
-        if (s > 0) { w.orientedTri(ids[0], ids[1], ids[3]); w.orientedTri(ids[3], ids[1], ids[2]); }
+        if (s * out > 0) { w.orientedTri(ids[0], ids[1], ids[3]); w.orientedTri(ids[3], ids[1], ids[2]); }
         else { w.orientedTri(ids[0], ids[1], ids[2]); w.orientedTri(ids[0], ids[2], ids[3]); }
       }
     }

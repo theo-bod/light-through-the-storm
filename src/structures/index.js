@@ -221,7 +221,7 @@ export async function create(ctx) {
 
   const cab = new THREE.Vector3(), head = new THREE.Vector3();
   const { layout, terrain } = ctx.world;
-  let tunnelCheck = 0, nearTunnel = null;
+  let urgentFrames = 0; let tunnelCheck = 0, nearTunnel = null;
 
   /** Masonry casts shadows only within reach of the sun's cascades; each caster costs a draw per cascade. */
   function cullBridge(record, camZ) {
@@ -296,7 +296,7 @@ export async function create(ctx) {
       const started = performance.now();
       // During ordinary running stay well under a hitch, working a little harder when a backlog builds up
       // (a view the director is about to cut to). With time stopped (capture, cuts) a longer slice is free.
-      queue.run(frame.dt === 0 ? 14 : queue.length > 24 ? SLICE_MS * 1.7 : SLICE_MS, frame.cameraTrue.z);
+      if(urgentFrames>0){urgentFrames--;queue.flushNear(frame.cameraTrue.z,850,12);} queue.run(frame.dt === 0 ? 14 : queue.length > 24 ? SLICE_MS * 1.7 : SLICE_MS, frame.cameraTrue.z);
       trackway.update(frame);
       lineside.update(frame);
       const lamps = ctx.atmosphere.uniforms.lamps.value;
@@ -342,7 +342,7 @@ export async function create(ctx) {
     },
     onJump(frame) {
       if (!booted) { booted = true; queue.flushAll(); return; }
-      queue.flushNear(frame.cameraTrue.z, 650, 24);
+      urgentFrames=24; queue.flushNear(frame.cameraTrue.z, 850, 44);
     },
     addChunk(data) {
       const t = performance.now();

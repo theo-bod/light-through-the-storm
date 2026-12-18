@@ -4,6 +4,7 @@
 //   track              ballast and rails, one mesh per chunk
 //   lining             the inside of a tunnel, lit only by its mouths, its lamps and the engine
 //   wire, ivy, sign, glow
+import {headlights} from '../render/lamps.js';
 import * as THREE from 'three/webgpu';
 import {
   vec2, vec3, vec4, float, int, attribute, uv, positionLocal, positionWorld, positionView, cameraPosition,
@@ -411,7 +412,7 @@ export function createMaterials(ctx, surf, ivyTexture, signs) {
     // The glint is the sun itself, so it goes out wherever a shadow falls across the rail.
     const headShare = select(isTop, float(1).sub(thinned.mul(0.35)), select(farHead, farShine.mul(0.35), float(0)));
     track.sunlit.glow = vec3(glintShare.mul(headShare));
-    track.emissiveNode = sheen.mul(headShare).add(threadLight).add(stoneSpill).add(sunOnBed).mul(seen);
+    track.emissiveNode = sheen.mul(headShare).add(threadLight).add(stoneSpill).add(sunOnBed).add(stone.mul(headlights()).mul(.46)).mul(seen);
   }
 
   // ------------------------------------------------------------------ inside the bore
@@ -539,7 +540,7 @@ export function createMaterials(ctx, surf, ivyTexture, signs) {
     // Seen from outside, a little of the evening air hangs in front of the first yards inside a mouth. None
     // of it belongs to the brick deeper in: added there it lifted the dark of the bore to a slate grey.
     const air = atmosphere.aerialAt(positionWorld);
-    lining.colorNode = mix(lit, air.rgb, float(1).sub(air.a).mul(0.4).mul(float(1).sub(deep)));
+    lining.colorNode = mix(lit.add(c.mul(headlights())), air.rgb, float(1).sub(air.a).mul(0.4).mul(float(1).sub(deep)));
   }
 
   // ------------------------------------------------------------------ telegraph wires and signal wires

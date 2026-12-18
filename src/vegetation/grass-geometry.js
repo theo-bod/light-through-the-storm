@@ -92,7 +92,7 @@ function wheatStalks(r, count, radius) {
     const height = range(r, 0.68, 0.98) * (r() < 0.12 ? 1.12 : 1);
     const lean = range(r, 0.02, 0.16);
     // most ears stand or nod; only a few hang right over
-    out.push({ base, dir, height, lean, droop: 0.15 + 1.75 * r() ** 1.7, variant: Math.floor(range(r, 0, 3.999)), rnd: r(), earLen: range(r, 0.19, 0.26) });
+    out.push({ base, dir, height, lean, droop: 0.11+1.23*r()**1.95, variant: Math.floor(range(r, 0, 3.999)), rnd: r(), earLen:range(r,.161,.216) });
   }
   return out;
 }
@@ -103,7 +103,7 @@ function awns(clump, r, axis, s, count, width) {
   for (let i = 0; i < count; i++) {
     const from = axis[Math.max(0, axis.length - 2 - (i % 2))];
     const tip = axis[axis.length - 1];
-    const a = range(r, 0, 6.283), spread = range(r, 0.025, 0.06), reach = range(r, 0.07, 0.13);
+    const a = range(r, 0, 6.283), spread=range(r,.009,.027),reach=range(r,.018,.052);
     const end = [tip[0] + Math.cos(a) * spread, tip[1] + reach, tip[2] + Math.sin(a) * spread];
     clump.ribbon([from, end], [width, 0], 0, s.rnd, GRASS_CELLS.solid);
   }
@@ -112,28 +112,38 @@ function awns(clump, r, axis, s, count, width) {
 export function wheatNear(seed = 11) {
   const r = mulberry32(seed);
   const stems = new Clump(), ears = new Clump();
-  for (const s of wheatStalks(r, 12, 0.2)) {
+  for (const s of wheatStalks(r, (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?7:14, .21)) {
     const pts = curvePts(s.base, s.height, s.dir, s.lean, 3);
-    stems.ribbon(pts, [0.0032, 0.0028, 0.0024, 0.0019], 0, s.rnd, GRASS_CELLS.solid);
+    stems.ribbon(pts, [0.0025, 0.0021, 0.0018, 0.0015], 0, s.rnd, GRASS_CELLS.solid);
     // Dry flag leaves hang from the stalk.
     if (r() < 0.8) {
-      const t = range(r, 0.22, 0.62);
-      const from = [s.base[0] + s.dir[0] * s.lean * t * t, s.height * t, s.base[1] + s.dir[1] * s.lean * t * t];
+      const t = r()<.46?1/3:2/3;
+      const from=pts[Math.round(t*3)];
       const a = range(r, 0, 6.283), reach = range(r, 0.09, 0.22);
       const mid = [from[0] + Math.cos(a) * reach * 0.55, from[1] + range(r, 0.04, 0.13), from[2] + Math.sin(a) * reach * 0.55];
       const end = [from[0] + Math.cos(a) * reach, from[1] + range(r, -0.1, 0.05), from[2] + Math.sin(a) * reach];
-      stems.ribbon([from, mid, end], [0.0052, 0.004, 0], 0, r(), GRASS_CELLS.solid);
+      const curl=end.map((x,j)=>x+(x-mid[j])*.31);
+      curl[1]-=.059;curl[0]+=.019;
+      stems.ribbon([from,mid,end,curl],[.0035,.0074,.0042,0],0,s.rnd,GRASS_CELLS.solid);
     }
     // Withered lower leaves close the dark foot of the crop.
     {
       const a = range(r, 0, 6.283), reach = range(r, 0.05, 0.16);
       const from = [s.base[0] + range(r, -0.05, 0.05), 0, s.base[1] + range(r, -0.05, 0.05)];
-      stems.ribbon([from, [from[0] + Math.cos(a) * reach * 0.5, range(r, 0.14, 0.3), from[2] + Math.sin(a) * reach * 0.5], [from[0] + Math.cos(a) * reach, range(r, 0.1, 0.34), from[2] + Math.sin(a) * reach]], [0.009, 0.007, 0], 0, r(), GRASS_CELLS.solid);
+      stems.ribbon([from, [from[0] + Math.cos(a) * reach * 0.5, range(r, 0.14, 0.3), from[2] + Math.sin(a) * reach * 0.5], [from[0] + Math.cos(a) * reach, range(r, 0.1, 0.34), from[2] + Math.sin(a) * reach]], [.005, .0036, 0], 0, r(), GRASS_CELLS.solid);
     }
     const start = Math.atan(s.lean * 2 / Math.max(0.3, s.height));
-    const axis = earAxis(pts[3], s.dir, s.earLen, s.droop, 3, start);
-    ears.ribbon(axis, [0.027, 0.032, 0.033, 0.03], 1, s.rnd, GRASS_CELLS.ear[s.variant], 1, 0);
-    awns(stems, r, axis, s, 3, 0.0011);
+    const axis = earAxis(pts[3],s.dir,s.earLen,s.droop,4,start);
+    ears.ribbon(axis, [.012,.0185,.019,.016,.009], 1, s.rnd, GRASS_CELLS.ear[s.variant], 1, 0);
+    awns(stems, r, axis, s, 2, .0007);
+  }
+  // Short bent volunteer grasses and old straw between wheat stems.
+  for(let i=0;i<((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?4:16);i++){
+    const [x,z]=inDisc(r,.245,i,16), a=r()*6.283, dx=Math.sin(a), dz=Math.cos(a);
+    const h=range(r,.08,.37), l=range(r,.075,.28);
+    stems.ribbon([[x,-.025,z],[x+dx*l*.23,h*.83,z+dz*l*.23],
+      [x+dx*l*.65,h,z+dz*l*.65],[x+dx*l,h*range(r,.25,.95),z+dz*l]],
+      [.003,.004,.002,0],0,r(),GRASS_CELLS.solid);
   }
   return { stems: stems.build(), heads: ears.build() };
 }
@@ -141,11 +151,11 @@ export function wheatNear(seed = 11) {
 export function wheatMid(seed = 23) {
   const r = mulberry32(seed);
   const c = new Clump();
-  for (const s of wheatStalks(r, 9, 0.36)) {
+  for (const s of wheatStalks(r, (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?5:9, 0.36)) {
     const pts = curvePts(s.base, s.height, s.dir, s.lean, 2);
     c.ribbon(pts, [0.0055, 0.0045, 0.0038], 0, s.rnd, GRASS_CELLS.solid);
     const axis = earAxis(pts[2], s.dir, s.earLen * 1.08, s.droop, 2, 0.1);
-    c.ribbon(axis, [0.035, 0.043, 0.039], 1, s.rnd, GRASS_CELLS.ear[s.variant], 1, 0);
+    c.ribbon(axis, [.023,.031,.023], 1, s.rnd, GRASS_CELLS.ear[s.variant], 1, 0);
     awns(c, r, axis, s, 2, 0.0014);
     if (r() < 0.5) {
       const a = range(r, 0, 6.283);
@@ -169,19 +179,32 @@ function cards(seed, cell, { count, radius, width, height, span }) {
   }
   return c.build();
 }
-export const wheatFar = () => cards(31, GRASS_CELLS.wheatCard, { count: 4, radius: 0.72, width: 1.05, height: 1.04, span: 0.27 });
-export const grassFar = () => cards(37, GRASS_CELLS.grassCard, { count: 5, radius: 0.76, width: 0.92, height: 1.02, span: 0.22 });
+export const wheatFar = () => cards(31, GRASS_CELLS.wheatCard, { count: (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?2:4, radius: 0.72, width: (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?1.32:1.05, height: 1.04, span: 0.27 });
+export const grassFar = () => cards(37, GRASS_CELLS.grassCard, { count: (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?2:5, radius: 0.76, width: (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?1.26:0.92, height: 1.02, span: 0.22 });
 
 function blades(c, r, count, radius, segments, width, uvRect) {
   for (let i = 0; i < count; i++) {
     const base = inDisc(r, radius, i, count);
     const out = Math.atan2(base[1], base[0]) + range(r, -1.2, 1.2);
     const dir = [Math.cos(out), Math.sin(out)];
-    const height = 0.26 + Math.pow(r(), 0.9) * 0.74;
+    const height=.21+Math.pow(r(),1.18)*.84;
     const lean = range(r, 0.05, 0.42) * (1.2 - height * 0.4);
     const pts = curvePts(base, height, dir, lean, segments, 2.2);
-    const w = width * range(r, 0.7, 1.3);
-    const widths = pts.map((_, k) => (k === segments ? 0 : w * (1 - 0.45 * (k / segments))));
+    if (segments >= 3) {
+      const curl = range(r,.12,.92)*lean, turn=range(r,-.26,.26);
+      for (let k=1; k<=segments; ++k) {
+        const f=k/segments;
+        pts[k][1] -= Math.min(height*.7,curl)*f*f*f;
+        pts[k][0] += dir[1]*turn*lean*f*f;
+        pts[k][2] -= dir[0]*turn*lean*f*f;
+      }
+    }
+    const w = width * range(r,.56,1.3);
+    const turn=r()*6.28;
+    const widths=pts.map((_,k)=>{
+      const f=k/segments;
+      return k===segments?0:w*(.78+.41*Math.sin(f*3.79))*(.77+.29*Math.sin(turn+f*4.1));
+    });
     c.ribbon(pts, widths, 0, r(), uvRect);
   }
 }
@@ -204,16 +227,17 @@ function seedStems(c, r, count, radius, headWidth, headLength, stemWidth) {
 export function grassNear(seed = 41) {
   const r = mulberry32(seed);
   const stems = new Clump(), heads = new Clump();
-  blades(stems, r, 30, 0.2, 3, 0.0055, GRASS_CELLS.solid);
-  seedStems(heads, r, 4, 0.15, 0.03, 0.17, 0.0022);
+  if((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true))blades(stems,r,18,.207,3,.0085,GRASS_CELLS.solid);else blades(stems, r, 34, .207, 4, .0054, GRASS_CELLS.solid);
+  if(!(globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true))blades(stems, r, 11, .13, 3, .0031, GRASS_CELLS.solid);
+  seedStems(heads,r,3,.17,.011,.158,.00146);
   return { stems: stems.build(), heads: heads.build() };
 }
 
 export function grassMid(seed = 47) {
   const r = mulberry32(seed);
   const c = new Clump();
-  blades(c, r, 17, 0.38, 2, 0.0105, GRASS_CELLS.solid);
-  seedStems(c, r, 3, 0.3, 0.045, 0.2, 0.0042);
+  blades(c, r, (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?8:17, 0.38, 2, (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?.016:0.0105, GRASS_CELLS.solid);
+  seedStems(c,r,2,.30,.023,.146,.0026);
   return c.build();
 }
 

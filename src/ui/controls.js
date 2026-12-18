@@ -1,5 +1,5 @@
 // Keyboard, mouse, touch, and the short on-screen label. Director mode and ?hud=0 show nothing at all.
-const HINT = 'C driver\'s cab · D director · 1–5 cameras · drag to look · W / S speed · H photo mode · M sound · ? shows this again';
+const HINT = 'W / S drive · A / D steer · Space brake · R Jeep to start · Shift+R restart all · Drag to look · V camera · F frame · F2 developer · K lightning · N rain · H photo · M sound · ? keys';
 const SHOT_KEYS = { Digit1: 'drone', Digit2: 'trackside', Digit3: 'bridge', Digit4: 'interior', Digit5: 'tunnel' };
 const SHOT_NAMES = { drone: '1  Drone', trackside: '2  Trackside', bridge: '3  Viaduct', interior: '4  Window seat', tunnel: '5  Tunnel exit' };
 const CLICK_SLOP = 6;   // pixels a press may wander and still count as a click or a tap
@@ -41,16 +41,12 @@ export function createControls({ element, hud, onGesture, onSelect, onCab, onDir
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     onGesture();
-    if (e.code === 'KeyW' || e.code === 'KeyS') { held.add(e.code); return; }
     if (e.repeat) return;
-    // C goes into the driver's cab, and from the cab back out to the drone. `onCab` says where it is headed.
-    if (e.code === 'KeyC') { onLeavePhoto?.(); const into = onCab(); syncDirector(); reveal(into ? 'Driver\'s cab' : SHOT_NAMES.drone); }
-    else if (e.code === 'KeyD') { onLeavePhoto?.(); onDirector(); syncDirector(); if (!isDirector()) reveal('Manual'); }
-    else if (e.code === 'KeyH') { if (!isDirector()) { root.classList.remove('show'); onPhoto?.(); } }
+    if (e.code === 'KeyH') { if (!isDirector()) { root.classList.remove('show'); onPhoto?.(); } }
     else if (e.code === 'Escape') onLeavePhoto?.();
     else if (e.key === '?') reveal('Controls', 6, true);
     else if (e.code === 'KeyM') { const muted = onMute(); reveal(muted ? 'Sound off' : 'Sound on', 2); }
-    else if (SHOT_KEYS[e.code]) { onSelect(SHOT_KEYS[e.code]); syncDirector(); reveal(SHOT_NAMES[SHOT_KEYS[e.code]]); }
+
   });
   addEventListener('keyup', (e) => held.delete(e.code));
   addEventListener('blur', () => { held.clear(); dragging = false; });

@@ -1,5 +1,6 @@
 // Time of day as one continuous track: golden hour → sunset → dusk → blue hour.
 // Every value that depends on the hour is keyed here so sun, sky, haze and lamps always agree.
+import {stormFill} from './stormFill.js';
 import * as THREE from 'three/webgpu';
 import { clamp, lerp, smoothstep } from '../core/math.js';
 
@@ -12,15 +13,15 @@ const COLOR_KEYS = [
 // crop (they shade themselves): low while the sun is up, so that sunlit and shaded ground stand well apart.
 const KEYS = [
   {
-    t: 0.0, sunElevation: 11.0, sunIntensity: 5.4, hemiIntensity: 1.0, groundFill: 0.64, fogDensity: 0.00019, valleyDensity: 0.0017,
-    exposure: 0.98, lamps: 0.0, cloudAmount: 0.46, glow: 1.0, stars: 0,
-    sunColor: 0xffc683, skyZenith: 0x537aa9, skyMid: 0xa8b2bb, skyHorizonSun: 0xf6cd98, skyHorizonAway: 0xe3cbac, skyGlow: 0xffbd72,
-    fogSun: 0xe9bd8c, fogAway: 0xc3b1a6, hemiSky: 0xb3bbd2, hemiGround: 0x97744a, cloudLit: 0xffe0b6, cloudShade: 0x93929f,
+    t: 0.0, sunElevation: 8.1, sunIntensity: 5.25, hemiIntensity: 1.0, groundFill: 0.64, fogDensity: 0.00019, valleyDensity: 0.0017,
+    exposure: 0.98, lamps: 0.0, cloudAmount: 0.5, glow: 1.0, stars: 0,
+    sunColor: 0xffdda7, skyZenith: 0x406ea5, skyMid: 0x91b3da, skyHorizonSun: 0xffd48c, skyHorizonAway: 0xe3cbac, skyGlow: 0xffbd72,
+    fogSun: 0xe9bd8c, fogAway: 0xc3b1a6, hemiSky: 0xb3bbd2, hemiGround: 0x97744a, cloudLit: 0xffe0b6, cloudShade: 0x99a6ba,
   },
   {
-    t: 0.24, sunElevation: 6.2, sunIntensity: 5.0, hemiIntensity: 0.92, groundFill: 0.68, fogDensity: 0.00021, valleyDensity: 0.0021,
-    exposure: 1.02, lamps: 0.0, cloudAmount: 0.48, glow: 1.15, stars: 0,
-    sunColor: 0xffac5e, skyZenith: 0x48699c, skyMid: 0x949db2, skyHorizonSun: 0xffbd78, skyHorizonAway: 0xc4aca8, skyGlow: 0xffa653,
+    t: 0.24, sunElevation: 5.6, sunIntensity: 4.95, hemiIntensity: 0.92, groundFill: 0.68, fogDensity: 0.00021, valleyDensity: 0.0021,
+    exposure: 1.02, lamps: 0.0, cloudAmount: 0.52, glow: 1.15, stars: 0,
+    sunColor: 0xffb96a, skyZenith: 0x48699c, skyMid: 0x949db2, skyHorizonSun: 0xffbd78, skyHorizonAway: 0xc4aca8, skyGlow: 0xffa653,
     fogSun: 0xea9f68, fogAway: 0xa19dac, hemiSky: 0x93a8d2, hemiGround: 0x7f5b3c, cloudLit: 0xffc08a, cloudShade: 0x7f7890,
   },
   {
@@ -77,7 +78,7 @@ export function createTimeOfDay({ start = 0.04, speed = 1 } = {}) {
     const mixF = lerp((v - a.t) / (b.t - a.t), f, 0.35);
     for (const name of NUMBER_KEYS) state.params[name] = lerp(a[name], b[name], mixF);
     for (const name of COLOR_KEYS) state.params[name].copy(a[name]).lerp(b[name], mixF);
-    state.params.t = v;
+    state.params.t = v; stormFill(state.params);
   }
   evaluate(start);
 

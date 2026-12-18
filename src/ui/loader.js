@@ -5,15 +5,15 @@
 
 // [words on screen, milliseconds measured on an RTX 4060]. Each stage's share of the line follows these.
 const STAGES = {
-  boiler: ['Lighting the boiler', 600],
-  survey: ['Surveying the line', 100],
-  structures: ['Raising the viaduct', 310],
-  train: ['Coupling the carriages', 1820],
+  boiler: ['Starting the engine', 600],
+  survey: ['Surveying the valley', 100],
+  structures: ['Shaping the hills', 310],
+  train: ['Building the landscape', 1820],
   vegetation: ['Sowing the wheat', 1360],
-  effects: ['Raising steam', 300],
-  world: ['Laying the track', 1300],
-  shaders: ['Painting the golden hour', 1200],
-  frames: ['Waiting for the signal', 2500],
+  effects: ['Gathering clouds', 300],
+  world: ['Cutting the ruts', 1300],
+  shaders: ['Lighting the field', 1200],
+  frames: ['Focusing the lens', 2500],
 };
 const TOTAL = Object.values(STAGES).reduce((sum, [, ms]) => sum + ms, 0);
 // A stage stops a little short of its share until it is really over, so a slow machine is never shown ahead.
@@ -35,7 +35,6 @@ export function createLoader() {
   if (!root) return { stage: async () => {}, arrive: async () => {}, reveal() {}, remove() {}, times: [] };
   const rail = root.querySelector('.ld-rail');
   const laid = rail.querySelector('i');
-  const train = root.querySelector('.ld-train');
   const words = root.querySelector('.ld-stage');
   const times = [];
   let progress = 0;
@@ -44,10 +43,8 @@ export function createLoader() {
     progress = to;
     const front = FROM + (TO - FROM) * to;
     const transition = `transform ${Math.round(ms)}ms ${EASE}`;
-    train.style.transition = transition;
     laid.style.transition = transition;
-    train.style.transform = `translate3d(${(front * innerWidth).toFixed(1)}px, 0, 0)`;
-    laid.style.transform = `scaleX(${lineAll ? 1 : (front + LEAD).toFixed(4)})`;
+    laid.style.transform = `scaleX(${lineAll ? 1 : to.toFixed(4)})`;
     rail.setAttribute('aria-valuenow', String(Math.round(to * 100)));
   }
   const onResize = () => move(progress, 0);
@@ -76,7 +73,7 @@ export function createLoader() {
     /** Everything is built: the line runs on to the far side before the picture comes up. */
     async arrive() {
       times.push(['arrive', Math.round(performance.now())]);
-      words.textContent = 'All aboard';
+      words.textContent = 'Ready to drive';
       move(1, 420, true);
       await new Promise((resolve) => setTimeout(resolve, 480));
     },

@@ -3,6 +3,8 @@
 import * as THREE from 'three/webgpu';
 import { Fn, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import {flash} from './squallLight.js';
+import {cloudShade} from './lane.js';
 import { LAYER } from './globals.js';
 
 const MAX_FAR = 650;
@@ -10,8 +12,8 @@ const SPLITS = [17, 62, 200, MAX_FAR];
 
 export function createLighting({ scene, camera, renderer, atmosphere }) {
   const sun = new THREE.DirectionalLight(0xffffff, 5);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.castShadow = !(globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true);
+  sun.shadow.mapSize.set(...((window.jeepProfile==='phone')?[1024,1024]:[4096,4096]));
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 3200;       // must exceed lightMargin + the depth of the widest cascade
   sun.shadow.bias = -0.000018;
@@ -34,17 +36,19 @@ export function createLighting({ scene, camera, renderer, atmosphere }) {
 
   sun.shadow.shadowNode = Fn((builder) => {
     const horizon = builder.material.userData?.horizonNode;
-    const cascaded = vec4(csm);
+    const lit=cloudShade().mul(.79).oneMinus();
+    const cascaded=vec4(csm).mul(vec4(lit,lit,lit,1));
     return horizon ? cascaded.mul(vec4(horizon, horizon, horizon, 1)) : cascaded;
   })();
 
   for (const light of csm.lights) light.shadow.autoUpdate = false;
   // Long low-sun shadows are cast from far off, so the cascades that carry them get a softer edge.
-  [1.6, 2.9, 2.4, 2.5].forEach((radius, i) => { csm.lights[i].shadow.radius = radius; });
+  [.88,1.22,2.1,3.2].forEach((radius, i) => { csm.lights[i].shadow.radius = radius; });
 
   const hemi = new THREE.HemisphereLight(0x9db8de, 0x8c6e48, 0.9);
   scene.add(hemi);
 
+  let shadowTick = 0;
   const offset = new THREE.Vector3();
   return {
     sun,
@@ -57,13 +61,16 @@ export function createLighting({ scene, camera, renderer, atmosphere }) {
       sun.color.copy(p.sunColor);
       sun.intensity = p.sunIntensity;
       hemi.color.copy(p.hemiSky);
+      const f=flash.value;
+      hemi.color.r+=f*.22;hemi.color.g+=f*.33;hemi.color.b+=f*.75;
       hemi.groundColor.copy(p.hemiGround);
-      hemi.intensity = p.hemiIntensity;
-      scene.environmentIntensity = 0.55;
+      hemi.intensity = p.hemiIntensity * (1.14+.91*p.lamps);
+      scene.environmentIntensity = .78+.48*p.lamps;
     },
     /** Once per frame, before rendering, so extra cameras (lake mirror) don't redraw the cascades. */
     beforeRender() {
-      for (const light of csm.lights) light.shadow.needsUpdate = true;
+      shadowTick++;
+      csm.lights.forEach((light, i) => { if (!(window.jeepProfile==='phone') || i < 2 || (shadowTick + i) % 2 === 0) light.shadow.needsUpdate = true; });
     },
     cameraChanged() {
       csm.updateFrustums();

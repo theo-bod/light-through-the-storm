@@ -100,7 +100,7 @@ export function createGraph(audio, output, bank) {
   const mix = gain(1, rumbleCut);
 
   // ---- exterior chain: everything outside the glass
-  const extGain = gain(1, mix);
+  const railway=gain(0,mix);const extGain = gain(1, railway);
   const extLP = filter('lowpass', 19000, 0.6, extGain);
   const extPre = gain(1, extLP);
 
@@ -116,10 +116,10 @@ export function createGraph(audio, output, bank) {
     rolling: gain(TRIM.rolling, trainSum),
     loco: gain(TRIM.loco, trainSum),
     whistle: gain(TRIM.whistle, extPre),
-    wind: gain(TRIM.wind, ambLP),
-    birds: gain(TRIM.birds, wildGain),
+    wind: gain(.52, ambLP),
+    birds: gain(0, wildGain),
     crickets: gain(TRIM.crickets, wildGain),
-    cabin: gain(TRIM.cabin, mix),
+    cabin: gain(TRIM.cabin, railway),
   };
 
   // ---- reflections
@@ -185,7 +185,7 @@ export function createGraph(audio, output, bank) {
   const taps = { ...buses, reverb, mix: master };
 
   return {
-    audio, buffers, buses, taps, master, mix, extPre, extLP, extGain, ambLP, ambGain, wildGain,
+    audio, buffers, buses, taps, master, mix, railway, extPre, extLP, extGain, ambLP, ambGain, wildGain,
     tunnelSend, tunnelReturn, valleySend, valleyReturn, whistleValley, whistleEcho, trainValley,
     impulseJobs, glue, limiter, gain, filter, panner, loop,
   };

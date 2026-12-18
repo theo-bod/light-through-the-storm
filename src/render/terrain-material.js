@@ -1,11 +1,21 @@
+import {knobs} from '../look.js';
+import {laneLight,plantLight} from '../render/lane.js';
 // Ground: per-vertex albedo broken up by tiling noise, standing-crop lighting for a low sun,
 // and the baked hill shadows. All noise tiles divide 1024 m (floating origin safe).
+import {headlights,chassisShade} from '../render/lamps.js';
 import * as THREE from 'three/webgpu';
 import {
   Fn, vec2, vec3, float, attribute, positionWorld, positionView, cameraPosition, normalGeometry, texture,
   mix, smoothstep, max, dot, pow, normalize, cos, sin, abs, floor, fract, fwidth, step, transformNormalToView, vertexColor, diffuseColor, time,
 } from 'three/tsl';
+import {impression} from '../drive/clay.js';
+import {cloudShade} from './lane.js';
+import {rainAmount} from './weather.js';
+import {flash,impact} from './squallLight.js';
+import {soil, reliefMap,chips,chipsNR,dust} from './finish.js';
 import { SunlitGroundMaterial } from './groundlight.js';
+import { groundMask, maskCentre, maskStrength } from '../vegetation/crop-shadow.js';
+import { length } from 'three/tsl';
 import { SUN_AZIMUTH } from '../world/config.js';
 
 /** 0 where a distant ridge hides the sun, 1 where it is seen; `horizon` is the baked skyline tangent. */
@@ -22,6 +32,106 @@ export function createTerrainMaterial({ textures, atmosphere }) {
   const noise = texture(textures.noise);
   const slopes = texture(textures.normal);
   const xz = positionWorld.xz;
+  const lane=laneLight(), zRoad=lane.worldZ;
+  const wheelX=lane.offset.sub(sin(zRoad.mul(.191)).mul(.108)).sub(sin(zRoad.mul(.53)).mul(.049));
+  const laneUV=vec2(positionWorld.x,zRoad.negate());
+  const stain=noise.sample(laneUV.div(16)).rg.sub(.5);
+  const scatter=noise.sample(laneUV.div(3.2)).rg.sub(.5);
+  const wearNoise=noise.sample(vec2(wheelX.mul(1.75),zRoad.mul(.27))).g.sub(.5);
+  const rag=stain.r.mul(.46).add(scatter.g.mul(.34)).add(wearNoise.mul(.14));
+  const edgeD=abs(lane.offset).add(rag);
+  const roadMask=smoothstep(2.23,3.31,edgeD).oneMinus().mul(lane.extent);
+  const scuff=noise.sample(vec2(wheelX.mul(.87),zRoad.mul(.19))).r.sub(.5);
+  const tracks=smoothstep(.198,.408,abs(abs(wheelX).sub(.685)).add(wearNoise.mul(.072)).add(scuff.mul(.15))).oneMinus();
+  // Offset neighbouring stone patches, using relief to choose whole pebbles at a transition.
+  const rockUV=laneUV.mul(.5).add(stain.mul(.083));
+  const uvB=rockUV.mul(1.143).add(vec2(.41,.236));
+  const gA=texture(chips,rockUV),gB=texture(chips,uvB);
+  const seam=smoothstep(-.072,.072,stain.g.add(scatter.r.mul(.26)).add(gB.a.sub(gA.a).mul(.63)));
+  const rockTone=mix(gA,gB,seam);
+  const chipNR=mix(texture(chipsNR,rockUV),texture(chipsNR,uvB),seam);
+  const pathUV=laneUV.mul(.5).add(stain.mul(.093));
+  const fines=texture(dust,pathUV),fineNR=texture(reliefMap,pathUV);
+  const leafDetail=dot(fines.rgb,vec3(.3,.59,.11));
+  const contact=tracks.add(scatter.r.mul(.42)).add(stain.r.mul(.4)).sub(leafDetail.mul(.91));
+  const healed=smoothstep(.28,.65,noise.sample(laneUV.div(vec2(3.2,41))).r.add(stain.g.mul(.44)));
+  const loose=smoothstep(.144,.78,contact.add(rockTone.a.sub(.5).mul(.62))).mul(tracks.mul(.81).add(.11)).mul(healed.mul(.45).add(.55));
+  const roadNR=mix(fineNR,chipNR,loose);
+  // Signed water depth comes from the same hollows that displace the road mesh.
+  const rainLevel=float(0.74);
+  const fromWheel=abs(abs(wheelX).sub(.685));
+  const fineUV=laneUV.mul(1.636).add(scatter.mul(.078));
+  const grit=texture(chipsNR,fineUV).rgb;
+  const chipsFine=texture(chips,fineUV);
+  const shore=noise.sample(laneUV.mul(vec2(.81,.52))).rgb.sub(.5);
+  const clod=rockTone.a.sub(.50).mul(.053).add(chipsFine.a.sub(.5).mul(.025));
+  const low=field.y.negate().sub(.04);
+  const depth=low.sub(clod).add(shore.r.mul(.044)).add(shore.g.mul(.024)).add(shore.b.mul(.012));
+  const basin=lane.extent.mul(smoothstep(.001,.12,rainLevel)).mul(smoothstep(.47,.59,fromWheel).oneMinus());
+  const edgeAA=fwidth(depth).mul(.62).clamp(.00075,.004);
+  const standingWater=smoothstep(edgeAA.negate(),edgeAA,depth).mul(basin).mul(smoothstep(-.017,.003,low));
+  const rim=smoothstep(-.016,.002,depth).mul(standingWater.oneMinus()).mul(basin);
+  const stamped=impression(positionWorld.x,zRoad).mul(lane.extent).mul(smoothstep(1.05,1.52,abs(lane.offset)).oneMinus())
+    .mul(smoothstep(14,32,positionView.z.negate()).oneMinus()).mul(standingWater.oneMinus());
+  const drains=noise.sample(laneUV.mul(vec2(.22,.098))).g;
+  const damp=max(smoothstep(-.034,.004,depth),tracks.mul(drains.mul(.69).add(.24)).add(stain.g.mul(.36))).clamp(0,1)
+    .mul(roadMask).mul(rainLevel).mul(smoothstep(.48,.6,fromWheel).oneMinus());
+  const deep=smoothstep(.001,.029,depth);
+  // Low wind crosses the pools at an angle. Small wavelets fade out away from the camera.
+  const waveUV=vec2(laneUV.x.add(laneUV.y.mul(.54)),laneUV.y.sub(laneUV.x.mul(.54)));
+  const waveA=noise.sample(waveUV.mul(vec2(.57,1.32)).add(vec2(time.mul(.022),time.mul(.074)))).rg.sub(.5);
+  const waveB=noise.sample(waveUV.yx.mul(vec2(1.71,.89)).sub(vec2(time.mul(.032),time.mul(.041)))).rg.sub(.5);
+  const breeze=shore.r.mul(.4).add(.9).mul(smoothstep(8,38,positionView.z.negate()).oneMinus());
+  // Two overlapping populations of drops, with a damped wake behind each crown.
+  const opening=smoothstep(1696,1702,zRoad).mul(smoothstep(1713,1723,zRoad).oneMinus()).mul(roadMask);
+  const closeRut=opening.mul(smoothstep(6,19,positionView.z.negate()).oneMinus());
+  function ripples(grid,rate){
+    const id=floor(grid);
+    const key=fract(sin(dot(id,vec2(117.31,73.64))).mul(18431.2));
+    const r=fract(grid).sub(.5).add(vec2(fract(key.mul(13)),fract(key.mul(31))).sub(.5).mul(.29));
+    const radius=dot(r,r).add(.000001).sqrt();
+    const age=fract(time.mul(rate).add(key));
+    const phase=radius.sub(age.mul(.41));
+    const band=smoothstep(.004,.098,abs(phase.add(.023))).oneMinus();
+    const wave=sin(phase.mul(126)).mul(band).mul(smoothstep(.013,.14,age))
+      .mul(smoothstep(.45,.94,age).oneMinus()).mul(smoothstep(.293,.352,radius).oneMinus());
+    return r.div(radius).mul(wave);
+  }
+  const rings=ripples(laneUV.mul(2.54),1.37).add(ripples(laneUV.mul(3.83).add(vec2(.317,.61)),1.79).mul(closeRut).mul(.67))
+    .mul(rainAmount).mul(closeRut.mul(.14).add(.18));
+  const swell=waveA.mul(vec2(.063,.042)).add(waveB.mul(vec2(.036,.054))).add(rings).mul(breeze);
+  const meniscus=deep.oneMinus().mul(.092);
+  const surfaceN=normalize(vec3(swell.x.add(roadNR.r.sub(.5).mul(meniscus)),1,swell.y.sub(roadNR.g.sub(.5).mul(meniscus))));
+  const incident=normalize(positionWorld.sub(cameraPosition));
+  const reflected=incident.sub(surfaceN.mul(dot(incident,surfaceN).mul(2)));
+  const grazing=dot(incident.negate(),surfaceN).clamp(0,1).oneMinus();
+  const fresnel=pow(grazing,5).mul(.974).add(.026);
+  const streak=pow(dot(reflected,normalize(impact.sub(positionWorld))).clamp(0,1),66);
+  const openSky=atmosphere.skyReflect(reflected).add(vec3(3.1,4.2,7.8).mul(streak).mul(flash));
+  const sparkle=pow(dot(reflected,u.sunDir).clamp(0,1),1450).mul(u.sunVisible).mul(3.2);
+  // A discontinuous film sits on the compressed parts of the clay between pools.
+  const filmGrain=chipNR.rg.sub(.5).mul(.66).add(grit.xy.sub(.5).mul(.44)).add(shore.rg.mul(.067));
+  const filmN=normalize(vec3(filmGrain.x,1,filmGrain.y.negate()).add(normalGeometry.mul(.68)));
+  const filmInc=dot(incident.negate(),filmN).clamp(0,1);
+  const filmR=incident.add(filmN.mul(filmInc.mul(2)));
+  const filmF=pow(filmInc.oneMinus(),5).mul(1.36).add(.021);
+  const filmHeight=chipsFine.a.sub(.5).mul(.75).add(rockTone.a.sub(.5)).add(shore.g.mul(.37)).add(scatter.g.mul(.21));
+  const coatWet=closeRut.mul(basin).mul(smoothstep(.18,.44,fromWheel.add(shore.b.mul(.12))).oneMinus())
+    .mul(smoothstep(-.17,.23,filmHeight).mul(-.81).add(1)).mul(standingWater.oneMinus()).mul(rainLevel);
+  const poolWake=rings.x.mul(.62).add(rings.y).mul(closeRut).mul(.79);
+  const filmLight=openSky.mul(.62).add(vec3(.22,.26,.38).mul(u.sunVisible))
+    .mul(smoothstep(.014,.146,filmR.y)).mul(filmF).mul(shore.r.mul(.67).add(.93))
+    .add(u.sunColor.mul(pow(dot(filmR,u.sunDir).clamp(0,1),155)).mul(u.sunVisible).mul(1.84));
+  const wetSky=openSky.add(u.sunVisible.mul(vec3(.092,.114,.18))).mul(fresnel.mul(.98).add(.17).mul(deep.mul(.24).add(.76))).add(u.sunColor.mul(sparkle))
+    .mul(closeRut.mul(.54).add(1).add(poolWake.mul(4.4))).mul(standingWater)
+    .add(vec3(.48,.285,.119).mul(standingWater).mul(closeRut).mul(u.sunVisible)
+      .mul(smoothstep(.22,.72,reflected.x.add(swell.x.mul(4.3)))).mul(fresnel.add(.28)))
+    .add(filmLight.mul(coatWet).mul(.93)).mul(lane.sky).mul(chassisShade());
+  const groundUV=xz.div(4);
+  const sand=texture(soil,groundUV).rgb;
+  const roughSoil=texture(reliefMap,groundUV).rgb;
+  const closeSoil=smoothstep(12,65,positionView.z.negate()).oneMinus().mul(extra.x.saturate().oneMinus()).mul(weights.w.saturate().oneMinus());
+  const closeBump=closeSoil.mul(smoothstep(4,22,positionView.z.negate()).oneMinus());
   const sunFlat = vec3(Math.sin(SUN_AZIMUTH), 0, Math.cos(SUN_AZIMUTH));
 
   const horizonNode = horizonVisibility(extra.w, atmosphere);
@@ -31,6 +141,34 @@ export function createTerrainMaterial({ textures, atmosphere }) {
   const ragged = () => smoothstep(0.34, 0.66, extra.x.add(noise.sample(xz.div(4)).g.sub(0.5).mul(0.9))
     .add(noise.sample(xz.div(2)).r.sub(0.5).mul(0.35)).mul(smoothstep(0.02, 0.14, extra.x)));
 
+  // 4 cm ground footprint. Trace toward the sun through nearby canopy heights.
+  const cropMap = texture(groundMask);
+  const visibility = Fn(()=>{
+    const rel=xz.sub(maskCentre).toVar();
+    const local=rel.div((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?30.72:61.44).add(.5).toVar();
+    const influence=smoothstep((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?7:16,(globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?12:27,length(xz.sub(cameraPosition.xz))).oneMinus().mul(maskStrength);
+    const self=cropMap.sample(local).level(0).toVar();
+    const across=dot(xz,vec2(sunFlat.z,sunFlat.x.negate()));
+    const along=dot(xz,sunFlat.xz);
+    const streak=noise.sample(vec2(across.mul(2),along.mul(.18))).r;
+    const fleck=noise.sample(xz.mul(2)).b;
+    const split=streak.sub(.5).mul(.52).add(fleck.sub(.5).mul(.21));
+    const foot=smoothstep(.03,1,self.r.add(split.mul(.36))).mul(.78);
+    const slope=max(.075,u.sunTan).toVar();
+    const shade=float(0).toVar();
+    const ray=sunFlat.xz.div((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?30.72:61.44);
+    for(const step of (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?[.16,.52,1.04,1.86]:[.12,.26,.44,.67,.91,1.21,1.58,2.0,2.49,3.04]){
+      const d=split.mul(.17).add(step);
+      const sample=cropMap.sample(local.add(ray.mul(d))).level(0).toVar();
+      const layer=smoothstep(.01,.32,sample.g.add(split.mul(.32)).sub(slope.mul(d)));
+      shade.addAssign(layer.mul(sample.r).mul(1-step*.24));
+    }
+    const sunlight=u.sunVisible.mul(smoothstep(-.02,.04,u.sunDir.y)).mul(horizonNode);
+    const bristles=noise.sample(vec2(across.mul(7),along.mul(.28))).a;
+    const breakup=bristles.mul(.86).add(streak.mul(1.44)).add(.04);
+    const cast=smoothstep(.025,1.22,shade.mul((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?2.1:1).mul(breakup)).mul(sunlight).mul(.88);
+    return mix(float(1),foot.oneMinus().mul(cast.oneMinus()),influence);
+  })();
   const albedo = Fn(() => {
     const grass = weights.x, wheat = weights.y, forest = weights.z, rock = weights.w;
     const cinder = ragged().toVar(), wet = extra.y, road = extra.z;
@@ -181,11 +319,50 @@ export function createTerrainMaterial({ textures, atmosphere }) {
     const soil = smoothstep(0.45, 0.9, wheat).mul(float(1).sub(cinder)).mul(smoothstep(96, 34, positionView.z.negate()));
     c.assign(mix(c, vec3(0.055, 0.037, 0.013).mul(n2.b.add(0.55)), soil.mul(0.88)));
 
+    const soilValue=dot(sand,vec3(.2126,.7152,.0722)).mul(5.5).clamp(.18,1.85);
+    c.assign(mix(c,c.mul(soilValue.mul(.68).add(.32)).add(sand.mul(.14)),closeSoil.mul(.84)));
     c.mulAssign(float(1).sub(wet.mul(0.42)));
-    return c;
+    const variation=stain.r.mul(.36).add(scatter.g.mul(.23)).add(wearNoise.mul(.14)).add(1);
+    const turf=fines.rgb.mul(vec3(.78,1.25,.51)).add(vec3(.026,.043,.005));
+    const worn=mix(turf,turf.mul(vec3(1.67,1.06,1.09)).add(vec3(.033,.016,.005)),tracks);
+    const gritTone=dot(chipsFine.rgb,vec3(.3,.59,.11)).sub(.14).mul(1.24).clamp(-.21,.38);
+    const mud=max(loose,damp.mul(.89)).max(tracks.mul(.77));
+    const pocket=rockTone.a.sub(.51).mul(1.6).add(chipsFine.a.sub(.5).mul(.79)).clamp(-.48,.65);
+    const silt=mix(vec3(.64,.485,.39),vec3(1.02,.93,.84),smoothstep(-.23,.32,pocket));
+    const mineral=rockTone.rgb.mul(silt).mul(gritTone.mul(1.47).add(1)).mul(pocket.add(1));
+    const mashed=closeRut.mul(smoothstep(.68,1.31,abs(wheelX)).oneMinus());
+    const darkBed=mix(worn,mineral,mud.max(mashed.mul(.58))).mul(variation).mul(mix(vec3(1),vec3(.76,.55,.44),mashed)).mul(damp.mul(-.48).add(1)).mul(rim.mul(-.42).add(1)).mul(coatWet.mul(-.52).add(1));
+    // Short, world-locked relief shadow. Samples use the same UV seam and two projections as the mud.
+    const rayUV=vec2(u.sunDir.x,u.sunDir.z.negate()).div(max(.12,length(u.sunDir.xz)));
+    const shadowAt=(r)=>{
+      const offset=rayUV.mul(r*.5);
+      const h=mix(texture(chips,rockUV.add(offset)).a,texture(chips,uvB.add(offset.mul(1.143))).a,seam);
+      return h.sub(rockTone.a).mul(.053).sub(max(.025,u.sunTan).mul(r));
+    };
+    const occluder=max(shadowAt(.011),max(shadowAt(.027),shadowAt(.061)));
+    const fineDrop=texture(chips,fineUV.add(rayUV.mul(.013))).a.sub(chipsFine.a).mul(.025).sub(max(.025,u.sunTan).mul(.008));
+    const penumbra=smoothstep(.00045,.0075,max(occluder,fineDrop)).mul(.64);
+    const hollow=smoothstep(-.31,-.03,pocket).oneMinus().mul(.22);
+    const sunlight=u.sunVisible.mul(smoothstep(-.015,.043,u.sunDir.y)).mul(cloudShade().mul(.77).oneMinus());
+    const micro=penumbra.mul(sunlight).add(hollow).mul(knobs.micro).mul(mud)
+      .mul(smoothstep(8,31,positionView.z.negate()).oneMinus()).mul(standingWater.oneMinus());
+    const driveBed=mix(darkBed.mul(micro.oneMinus()),mix(darkBed.mul(.72),vec3(.053,.039,.021),deep),standingWater);
+    const stubbleRim=smoothstep(2.02,2.91,edgeD).mul(smoothstep(2.97,3.94,edgeD).oneMinus()).mul(lane.extent);
+    // Continue the colour and texture of standing grain beyond the last crossed cards.
+    const distant=smoothstep(89,229,positionView.z.negate()).mul(lane.extent);
+    const strawMask=smoothstep(2.92,4.24,edgeD).mul(smoothstep(29,40,abs(lane.offset)).oneMinus());
+    const rows=noise.sample(vec2(wheelX.mul(.37),zRoad.mul(.091))).rg.sub(.5);
+    const strawTone=vec3(.39,.219,.044).mul(vec3(knobs.cropR,knobs.cropG,knobs.cropB)).mul(stain.r.mul(.30).add(rows.g.mul(.34)).add(scatter.g.mul(.44)).add(1));
+    c.assign(mix(c,strawTone,distant.mul(strawMask).mul(knobs.density).mul(.71)));
+    const roadGrass=smoothstep(.24,.43,fromWheel.add(scuff.mul(.14))).mul(distant);
+    const mottled=turf.mul(rows.r.mul(.53).add(stain.g.mul(.47)).add(.85)).add(vec3(.028,.021,.004));
+    c.assign(mix(c,mix(driveBed,mottled,roadGrass.mul(.68)).mul(stamped.mul(-.82).add(1)),roadMask));
+    c.assign(mix(c,sand.mul(vec3(.78,.89,.53)).add(driveBed.mul(.13)),stubbleRim.mul(.44)));
+    return c.mul(mix(visibility,visibility.mul(.58).add(.42),roadMask.mul(smoothstep(1.03,1.83,edgeD).oneMinus()))).mul(chassisShade());
   })();
   material.colorNode = albedo;
-  material.roughnessNode = float(1).sub(extra.y.mul(0.42));
+  material.roughnessNode=mix(mix(mix(float(1),roughSoil.z.mul(.55).add(.42),closeSoil).sub(extra.y.mul(.42)).clamp(.28,1),
+    roadNR.b.mul(.72).add(.21).sub(tracks.mul(.057)).clamp(.48,.97),roadMask).sub(damp.mul(.43)).sub(rim.mul(.19)).sub(stamped.mul(.28)).sub(coatWet.mul(.38)).max(.139),deep.mul(-.079).add(.174),standingWater);
 
   material.normalNode = Fn(() => {
     const near = smoothstep(320, 30, positionView.z.negate());
@@ -194,22 +371,27 @@ export function createTerrainMaterial({ textures, atmosphere }) {
     // Broad bumps on bare cinders catch a grazing sun like ripples on water, so they are kept flat.
     const rough = float(0.55).add(weights.w.mul(1.4)).sub(extra.x.mul(0.4));
     const n = normalGeometry.toVar();
+    n.addAssign(vec3(roughSoil.x.sub(.5),0,roughSoil.y.sub(.5)).mul(closeBump).mul(.86).mul(roadMask.oneMinus()));
     n.addAssign(vec3(a.x, 0, a.y).mul(near).mul(rough).add(vec3(b.x, 0, b.y).mul(rough).mul(0.55)));
     // Standing grass and wheat catch a low sun on their sides, so lean the shading toward it.
     const standing = weights.y.mul(0.85).add(weights.x.mul(0.55));
     n.addAssign(sunFlat.mul(standing.mul(0.6)));
-    return transformNormalToView(normalize(n));
+    const face=vec3(roadNR.r.sub(.5),0,roadNR.g.sub(.5).negate());
+    const detail=smoothstep(9,53,positionView.z.negate()).oneMinus().mul(2.12);
+    const pin=vec3(grit.x.sub(.5),0,grit.y.sub(.5).negate()).mul(tracks.mul(.89).add(.08));
+    const rN=normalGeometry.add(face.mul(detail).mul(loose.mul(.58).add(.68))).add(pin.mul(detail));
+    return transformNormalToView(normalize(mix(mix(n,rN,roadMask),surfaceN,standingWater)));
   })();
 
   // The low sun catches whatever stands up from the ground: blades and stubble over turf and crop, the faces
   // of loose stones on the cinders. Bare rock and woodland floor are left to plain physical shading.
   const standingCover = max(weights.x, weights.y).mul(0.85).add(field.x.mul(0.6)).min(1);
   const stones = noise.sample(xz.div(2)).a.sub(0.5).mul(0.5);
-  material.sunlit.lift = mix(float(0.13), float(0.46), standingCover)
+  material.sunlit.lift = mix(mix(float(.13),float(.46),standingCover),float(.035),roadMask)
     .add(extra.x.mul(stones.add(0.2)))
     .mul(float(1).sub(weights.w)).mul(float(1).sub(weights.z.mul(0.8))).mul(float(1).sub(extra.y.mul(0.6)));
   // Only wet shore and mud keep a real sheen.
-  material.sunlit.specular = mix(float(0.07), float(1), extra.y);
+  material.sunlit.specular = mix(mix(float(.07),float(1),extra.y),float(.62),roadMask).mul(visibility).mul(standingWater.mul(-.86).add(1));
   // Looking into the sun, crops and grass glow along their edges. The glow is the sun's own light, so every
   // shadow that falls across the field takes it away.
   const toEye = normalize(cameraPosition.sub(positionWorld));
@@ -217,8 +399,8 @@ export function createTerrainMaterial({ textures, atmosphere }) {
   material.sunlit.glow = diffuseColor.rgb.mul(into.mul(weights.y.add(weights.x.mul(0.6))).mul(0.11)).mul(u.sunVisible);
 
   // Warm light thrown back by the sunlit country all round, so ground in shadow keeps its own colour.
-  material.emissiveNode = albedo.mul(u.bounce).mul(0.75);
-  material.aoNode = u.groundFill;
+  material.emissiveNode=albedo.mul(u.bounce.mul(.75).mul(lane.sky).add(lane.bounced.mul(.62)).add(headlights()).add(roadMask.mul(u.sunVisible).mul(.31))).add(wetSky);
+  material.aoNode = u.groundFill.mul(lane.sky);
 
   return material;
 }

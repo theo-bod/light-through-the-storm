@@ -18,5 +18,7 @@ const page = html.slice(0, open) + html.slice(close);
 const end = page.lastIndexOf('</body>');
 html = page.slice(0, end) + script + '\n' + page.slice(end);
 html = html.replace('<!doctype html>', '<!doctype html>\n<!-- Built file. Edit src/ and run `pnpm build`. -->');
+// Licences and credits travel with the built file.
+if (fs.existsSync('NOTICE.txt')) html += '\n<!--\n' + fs.readFileSync('NOTICE.txt', 'utf8').replaceAll('--', '- -') + '\n-->\n';
 fs.writeFileSync(to, html);
 console.log(`[publish] index.html ${(fs.statSync(to).size / 1024 / 1024).toFixed(2)} MB`);

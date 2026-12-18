@@ -1,3 +1,5 @@
+import {knobs} from '../look.js';
+import {laneLight,plantLight,laneOrigin} from '../render/lane.js';
 // Every loaded tree lives in one storage buffer (one fixed slot per chunk). A compute pass culls them each
 // frame into per-prototype, per-LOD lists drawn indirectly: detailed near, merged mid, impostors to the
 // horizon, plus separate caster lists for each shadow cascade, so trees outside the view that throw long
@@ -9,6 +11,8 @@ import {
   transformNormalToView, cameraPosition, positionWorld, positionView, normalWorld, normalize, dot, length, min, max,
   mix, smoothstep, fract, floor, sin, cos, atan, select, clamp, pow, step, fwidth, texture, abs,
 } from 'three/tsl';
+import {woodScan,woodNR} from '../render/finish.js';
+import { cross as barkCross } from 'three/tsl';
 import { ThinMaterial } from './shading.js';
 import { PALETTES, SPECIES_PROTOS } from './palette.js';
 import { VIEWS } from './impostor.js';
@@ -17,14 +21,14 @@ import { terrainSampler } from './ground.js';
 
 export const SLOTS = 48;
 export const SLOT_CAP = 6144;
-const NEAR_FADE = [47, 58];
-const MID_SWITCH = [158, 190];
-const MID_SPLIT = 96;
+const NEAR_FADE = (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?[17,26]:[47,58];
+const MID_SWITCH = (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?[58,88]:[186,239];
+const MID_SPLIT = (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?45:96;
 const FAR_SPLITS = [430, 1050];
-const FAR_MAX = 2900;
+const FAR_MAX = (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?1450:2900;
 // Past this range (metres) a third of the impostors are dropped and the rest drawn wider: same canopy,
 // less overdraw, and the haze hides the difference.
-const THIN_FROM = 1150;
+const THIN_FROM = (globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?460:1470;
 const LATERAL_BIAS = 2600;
 const SHADOW_LAYER = 10;
 // Camera rigs only test the terrain for a clear view, so crowns that would wall off a shot are grown
@@ -117,7 +121,8 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
       const centre = vec3(a.x, a.y.add(H.mul(0.5)), a.z.add(slot.x)).toVar();
       const radius = length(vec2(H.mul(0.5), R)).add(0.5).toVar();
       const dist = length(centre.sub(camPosC)).toVar();
-      const lodDist = dist.mul(lodScaleC).toVar();
+      const hero=abs(centre.z.add(laneOrigin).sub(1787)).lessThan(.05);
+      const lodDist=dist.mul(lodScaleC).mul(select(hero,float(.36),float(1))).toVar();
       let inside = dist.lessThan(FAR_MAX);
       for (let k = 0; k < 6; k++) {
         const pl = planes.element(k);
@@ -138,7 +143,7 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
         });
       });
       // Casters: sweep the crown away from the sun and keep it if that streak touches the cascade.
-      If(dist.lessThan(960), () => {
+      if(!(globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true))If(dist.lessThan(960), () => {
         const away = sunDirC.negate();
         const streak = min(H.div(sunSlopeC), 520).toVar();
         for (let c = 0; c < 4; c++) {
@@ -214,7 +219,7 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
   const handOver = (inst) => {
     const dim = dims.element(inst.proto);
     const centre = inst.base.add(vec3(0, dim.x.mul(inst.scale).mul(0.5), 0));
-    return smoothstep(NEAR_FADE[0], NEAR_FADE[1], length(centre.sub(cameraPosition)).mul(lodScaleV));
+    return smoothstep(NEAR_FADE[0], NEAR_FADE[1], length(centre.sub(cameraPosition)).mul(lodScaleV).mul(select(abs(centre.z.add(laneOrigin).sub(1787)).lessThan(.05),float(.36),float(1))));
   };
 
   const instanceColours = (inst) => {
@@ -229,15 +234,20 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     // No blazing autumn crown in the foreground of a wide view: at the edge of the frame it reads as a card.
     const autumn = fract(inst.rnd.mul(13.71)).lessThan(dims.element(inst.proto).w.mul(wideView(inst.base).oneMinus()));
     // Broad drifts of tone across whole stands, so distant woodland reads as many trees, not one paint.
-    const drift = noise.sample(inst.base.xz.div(256)).level(0);
-    const drift2 = noise.sample(inst.base.xz.div(64).add(vec2(0.31, 0.12))).level(0);
+    const drift = noise.sample(inst.base.xz.add(vec2(0,laneOrigin)).div(211)).level(0);
+    const drift2 = noise.sample(inst.base.xz.add(vec2(0,laneOrigin)).div(49).add(vec2(0.31, 0.12))).level(0);
     const bright = fract(inst.rnd.mul(29.37)).mul(0.34).add(0.82).mul(drift.g.sub(0.5).mul(0.7).add(drift2.r.sub(0.5).mul(0.45)).add(1));
     const warm = vec3(1).add(vec3(0.3, 0.1, -0.12).mul(drift.r.sub(0.5)));
     // Under the wide view the leaves are turned toward olive: a yellow crown cut by the frame reads as a card.
     const olive = wideView(inst.base);
     const lighter = mix(Bc, vec3(Bc.y.mul(0.55), Bc.y.mul(0.7), Bc.z), olive);
-    vColA.assign(select(autumn, pick(6), A).mul(bright).mul(warm));
-    vColB.assign(select(autumn, pick(7), lighter).mul(bright).mul(warm));
+    const fieldZ=inst.base.z.add(laneOrigin);
+    const summer=smoothstep(1545,1555,fieldZ).mul(smoothstep(2100,2110,fieldZ).oneMinus());
+    const oakShade=smoothstep(.03,.41,abs(fieldZ.sub(1787))).mul(.51).add(.49);
+    const deep=mix(vec3(.016,.043,.007),vec3(.058,.093,.017),tone);
+    const fresh=mix(vec3(.069,.114,.019),vec3(.153,.192,.041),tone);
+    vColA.assign(mix(select(autumn,pick(6),A),deep,summer.mul(.81)).mul(oakShade).mul(bright).mul(warm));
+    vColB.assign(mix(select(autumn,pick(7),lighter),fresh,summer.mul(.86)).mul(oakShade).mul(bright).mul(warm));
   };
 
   /** Slow whole-tree lean growing with height, plus leaf flutter, both pushed harder inside a gust. */
@@ -246,12 +256,12 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     const H = dim.x.mul(inst.scale);
     const t = wind.uniforms.time;
     const phase = inst.rnd.mul(40).add(inst.base.x.mul(0.13)).add(inst.base.z.mul(0.17));
-    const gust = wind.gustAt(inst.base.xz);
+    const gust=wind.gustAt(inst.base.xz.add(vec2(0,laneOrigin)));
     const lean = sin(t.mul(1.12).add(phase)).mul(0.5).add(sin(t.mul(2.37).add(phase.mul(1.7))).mul(0.2)).add(gust.mul(0.9))
-      .mul(0.0075).mul(wind.uniforms.strength);
+      .mul(.019).mul(wind.uniforms.strength);
     const h01 = localY.mul(inst.scale).div(max(H, 0.1)).saturate();
     const push = lean.mul(H).mul(h01.mul(h01));
-    const shiver = sin(t.mul(5.1).add(phase).add(dot(world, vec3(2.7, 1.9, 3.1)))).mul(flutter).mul(gust.mul(0.05).add(0.016));
+    const shiver = sin(t.mul(5.1).add(phase).add(dot(world, vec3(2.7, 1.9, 3.1)))).mul(flutter).mul(gust.mul(.091).add(.014)).mul(wind.uniforms.strength);
     return vec3(wind.uniforms.dir.x.mul(push).add(shiver.mul(0.6)), shiver, wind.uniforms.dir.y.mul(push).add(shiver.mul(0.5)));
   };
 
@@ -260,7 +270,15 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     const c = cos(inst.yaw).toVar(), s = sin(inst.yaw).toVar();
     const local = positionGeometry.mul(vec3(inst.scale.mul(inst.widthJitter), inst.scale, inst.scale.mul(inst.widthJitter))).toVar();
     const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s)));
-    const wp = turned.add(inst.base).toVar();
+    const wp=turned.add(inst.base).toVar();
+    const inRow=smoothstep(1545,1555,inst.base.z.add(laneOrigin)).mul(smoothstep(2100,2110,inst.base.z.add(laneOrigin)).oneMinus());
+    const sway=inRow.mul(smoothstep(0,7,positionGeometry.y));
+    const landmark=smoothstep(0,.35,abs(inst.base.z.add(laneOrigin).sub(1787))).oneMinus();
+    wp.x.addAssign(turned.x.mul(.064).add(sway.mul(.34)).mul(landmark));
+    wp.y.subAssign(smoothstep(4,13,positionGeometry.y).mul(1.02).mul(landmark));
+    wp.x.addAssign(sway.mul(inst.rnd.sub(.5)).mul(1.63));
+    wp.z.addAssign(sway.mul(fract(inst.rnd.mul(13.71)).sub(.5)).mul(1.28));
+    wp.y.addAssign(sway.mul(fract(inst.rnd.mul(4.53)).sub(.5)).mul(1.43));
     const data = attribute('aData', 'vec4');
     wp.addAssign(windOffset(inst, wp, positionGeometry.y, foliageData ? data.y.mul(data.w.oneMinus()) : float(0)));
     if (level) {
@@ -301,7 +319,8 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     const albedo = Fn(() => {
       const t = sample.toVar();
       const yellow = t.g.add(vHue.x.mul(0.2)).saturate();
-      const leaf = mix(vColA, vColB, yellow).mul(t.r.mul(1.55).add(0.14).add(vHue.y.mul(0.07)));
+      const leaf=mix(vColA,vColB,yellow).mul(t.r.mul(1.52).add(.168).add(vHue.y.mul(.082)))
+        .mul(mix(vec3(.74,1.09,1.29),vec3(.98,1.11,.94),vData.z));
       const twig = vec3(0.075, 0.05, 0.03).mul(t.r.mul(1.4).add(0.2));
       const col = mix(leaf, twig, step(0.5, t.b)).toVar();
       col.assign(mix(col, vBark.mul(t.r.mul(0.9).add(0.45)), vData.w));
@@ -310,11 +329,12 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     m.colorNode = vec4(albedo, sharpAlpha(sample.a));
     m.alphaTest = 0.5;
     m.alphaToCoverage = true;
-    m.aoNode = vData.x.mul(0.6).add(0.4);
+    m.aoNode=vData.x.mul(.51).add(.49).mul(laneLight().sky.mul(.6).add(.4));
     m.normalNode = transformNormalToView(normalize(vN));
     m.receivedShadowPositionNode = shadowReceiver(0.5);
-    m.thin = { transmit: albedo.mul(vec3(1.5, 1.2, 0.42)).mul(vData.z.mul(0.65).add(0.35)).mul(vData.w.oneMinus()).mul(0.42), wrap: 0.22 };
-    m.emissiveNode = rimGlow(albedo, vData.z.mul(vData.w.oneMinus()).mul(0.85)).add(skyFill(albedo, vData.x));
+    m.thin = { transmit: albedo.mul(plantLight).mul(knobs.woods).mul((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?.38:1).mul(vec3(1.58,1.52,.62)).mul(vData.z.mul(0.65).add(0.35)).mul(vData.w.oneMinus()).mul(.88).mul(sample.g.mul(.42).add(.76)).mul(sample.b.oneMinus()), wrap: .42 };
+    m.emissiveNode = rimGlow(albedo,plantLight.mul(knobs.woods).mul(vData.z).mul(vData.w.oneMinus()).mul(sample.b.oneMinus()).mul(.45))
+      .add(skyFill(albedo,vData.x).mul(laneLight().sky)).add(albedo.mul(laneLight().bounced).mul(.96));
     m.userData.horizonNode = horizonOf();
     return m;
   }
@@ -323,11 +343,26 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
     m.positionNode = meshVertex({ foliageData: false, shading: true, level: 'near' });
     const sample = texture(bark, uv());
-    const barkAlbedo = vBark.mul(sample.r.mul(1.25).add(0.22)).mul(mix(float(0.45), float(1), vData.x));
-    m.colorNode = barkAlbedo;
-    m.emissiveNode = skyFill(barkAlbedo, vData.x);
-    m.normalNode = transformNormalToView(normalize(vN));
-    m.receivedShadowPositionNode = positionWorld.add(sunU.lightDir.mul(0.4));
+    const useBark=step(1,vData.y);
+    const coords=vData.yz;
+    const ridges=texture(woodNR,coords);
+    const tallGrain=texture(woodScan,coords).rgb;
+    const fine=texture(woodScan,coords.mul(2.83).add(.31)).rgb;
+    const barkN=normalize(vN);
+    const moss=smoothstep(.57,.84,texture(woodNR,coords.mul(.33)).b).mul(smoothstep(.2,2.4,vData.z).oneMinus());
+    const fibre=mix(tallGrain,fine,.19).mul(vec3(1.12,1.08,1.02));
+    const flake=mix(fibre,fibre.mul(vec3(.58,.93,.42)),moss);
+    const barkAlbedo=mix(vBark.mul(sample.r.mul(1.25).add(.22)),flake,useBark)
+      .mul(mix(float(.49),float(1),vData.x)).mul(smoothstep(.06,.68,vData.z).mul(.38).add(.62));
+    m.roughnessNode=mix(float(.94),ridges.b.mul(.53).add(.44),useBark);
+    const oldOak=smoothstep(.15,1.45,abs(positionWorld.z.add(laneOrigin).sub(1787))).oneMinus();
+    m.colorNode=barkAlbedo.mul(oldOak.mul(.41).oneMinus());
+    m.aoNode=laneLight().sky; m.emissiveNode=skyFill(barkAlbedo,vData.x).mul(laneLight().sky).add(barkAlbedo.mul(laneLight().bounced));
+    const tangent=normalize(barkCross(vec3(.0001,1,.0002),barkN));
+    const along=barkCross(barkN,tangent);
+    const relief=tangent.mul(ridges.r.sub(.5)).add(along.mul(ridges.g.sub(.5))).mul(1.38).mul(useBark);
+    m.normalNode=transformNormalToView(normalize(barkN.add(relief)));
+    m.receivedShadowPositionNode = positionWorld.add(sunU.lightDir.mul(.085));
     m.userData.horizonNode = horizonOf();
     return m;
   }
@@ -359,10 +394,10 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     const wp = inst.base
       .add(right.mul(q.x.sub(0.5).mul(2).mul(frame.x).mul(inst.scale).mul(inst.widthJitter)
         // Broader with distance, so far crowns run together into a canopy instead of standing as separate pegs.
-        .mul(smoothstep(600, 1600, length(toCam)).mul(0.34).add(1))))
+        .mul(smoothstep(840, 1780, length(toCam)).mul(.21).add(1))))
       .add(vec3(0, frame.z.add(q.y.sub(0.5).mul(2).mul(frame.y)).mul(inst.scale), 0))
       .toVar();
-    const lean = wind.gustAt(inst.base.xz).mul(0.006).mul(wind.uniforms.strength).mul(q.y.mul(q.y)).mul(frame.y.mul(2).mul(inst.scale));
+    const lean = wind.gustAt(inst.base.xz.add(vec2(0,laneOrigin))).mul(.015).mul(wind.uniforms.strength).mul(q.y.mul(q.y)).mul(frame.y.mul(2).mul(inst.scale));
     wp.x.addAssign(wind.uniforms.dir.x.mul(lean));
     wp.z.addAssign(wind.uniforms.dir.y.mul(lean));
     const fr = impostorFrame(inst, dir);
@@ -374,7 +409,7 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     // 0 spire (spruce), 1 round-topped (pine, oak, beech), 2 spindle (poplar, birch), 3 low mound (bush)
     const group = select(inst.proto.lessThan(uint(2)), float(0), select(inst.proto.lessThan(uint(6)), float(1),
       select(inst.proto.lessThan(uint(8)), float(2), float(3))));
-    vCrown.assign(vec4(q.x.sub(0.5).mul(2), share, group.add(inst.rnd.mul(0.9)), smoothstep(560, 1000, length(toCam))));
+    vCrown.assign(vec4(q.x.sub(0.5).mul(2), share, group.add(inst.rnd.mul(0.9)), smoothstep(740, 1350, length(toCam).mul(lodScaleV))));
     instanceColours(inst);
     vBark.assign(palette.element(inst.proto.mul(uint(9)).add(uint(8))).xyz);
     vAux.assign(vec2(inst.horizon, select(fr.mirrored, float(-1), float(1))));
@@ -433,8 +468,10 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     })();
     m.aoNode = sample.r.mul(1.1).add(0.3).saturate();
     m.receivedShadowPositionNode = positionWorld.add(sunU.lightDir.mul(14));
-    m.thin = { transmit: albedo.mul(vec3(1.45, 1.2, 0.42)).mul(0.26), wrap: 0.25 };
-    m.emissiveNode = rimGlow(albedo, float(0.34)).add(skyFill(albedo, sample.r.saturate()));
+    m.thin = { transmit: albedo.mul(plantLight).mul(knobs.woods).mul((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?.32:1).mul(vec3(1.48,1.36,.55)).mul(.85).mul(sample.r.mul(.8).add(.56))
+      .mul(sample.b.oneMinus().saturate()).mul(smoothstep(.08,.51,vCrown.y)), wrap: .45 };
+    m.emissiveNode = rimGlow(albedo,plantLight.mul(knobs.woods).mul(sample.b.oneMinus()).mul(smoothstep(.18,.81,vCrown.y))
+      .mul(sample.a.oneMinus().mul(.48).add(.22))).add(skyFill(albedo,sample.r.saturate()).mul(laneLight().sky)).add(albedo.mul(laneLight().bounced).mul(.8));
     m.userData.horizonNode = horizonOf();
     return m;
   }
@@ -465,6 +502,10 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
   const matMid = foliageMaterial('mid');
   const matFar = impostorMaterial();
   const matCaster = casterMaterial();
+  const leafShadow=casterMaterial();
+  leafShadow.map=foliage;
+  leafShadow.alphaTest=.48;
+  leafShadow.shadowSide=THREE.DoubleSide;
   const matFarCaster = farCasterMaterial();
 
   // ------------------------------------------------------------------ indirect draws
@@ -475,8 +516,16 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
     draw(p.geometries.leaf, matLeaf, B_NEAR + i, LAYER.NO_REFLECT, 2, false, `veg-near-leaf-${p.name}`);
     draw(p.geometries.mid, matMid, B_MID + i, 0, 3, false, `veg-mid0-${p.name}`);
     draw(p.geometries.mid, matMid, B_MID + nP + i, 0, 4, false, `veg-mid1-${p.name}`);
+    if(i>=4 && i<=7){
+      for(let band=0;band<2;band++){
+        const bucket=B_SHADOW+band*nP+i;
+        draw(p.geometries.wood,matCaster,bucket,SHADOW_LAYER+band,0,true,'branch-cast-'+band+'-'+p.name);
+        draw(p.geometries.leaf,leafShadow,bucket,SHADOW_LAYER+band,0,true,'leaf-cast-'+band+'-'+p.name);
+      }
+    }else{
     draw(p.geometries.caster, matCaster, B_SHADOW + i, SHADOW_LAYER, 0, true, `veg-cast0-${p.name}`);
     draw(p.geometries.casterFar, matCaster, B_SHADOW + nP + i, SHADOW_LAYER + 1, 0, true, `veg-cast1-${p.name}`);
+    }
     draw(p.geometries.casterCoarse, matCaster, B_SHADOW + 2 * nP + i, SHADOW_LAYER + 2, 0, true, `veg-cast2-${p.name}`);
     draw(p.geometries.silhouette, matFarCaster, B_SHADOW + 3 * nP + i, SHADOW_LAYER + 3, 0, true, `veg-cast3-${p.name}`);
   });
@@ -597,7 +646,7 @@ export function createTreeSystem(ctx, { protos, foliage, bark, impostors, wind }
   const latch = { cut: -1, x: 0, y: 0, z: 0, slope: 0, offset: 1, height: 0 };
 
   function keepViewOpen(frame) {
-    const rule = CLEARANCE[frame.shotId];
+    const rule = frame.jeepActive ? null : CLEARANCE[frame.shotId];
     if (!rule) {
       clearB.value.set(0, 0, 1, 0);
       latch.cut = -1;

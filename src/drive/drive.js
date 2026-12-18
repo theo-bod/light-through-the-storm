@@ -1,3 +1,5 @@
+import {knobs} from '../look.js';
+import {laneD} from '../world/fieldPath.js';
 // Drive mode for Golden Line (Golden Line itself is MIT, github.com/StarKnightt/golden-line). A Willys MB, modelled
 // from the 1944 manual TM 9-803 and made light for the web (jeep.glb beside this file), driven anywhere on the ride's
 // own ground while the train runs on.
@@ -10,6 +12,9 @@
 // driveable; buildings, walls and trees don't stop the jeep yet.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {front,axis,lightPower,footprint,wheelHalf} from '../render/lamps.js';
+import {mudSystem} from './clay.js';
+import {finish} from '../render/finish.js';
 import jeepUrl from './jeep.glb?url';
 import spec from './jeep.json';
 import { clamp, lerp, smoothstep } from '../core/math.js';
@@ -24,16 +29,17 @@ const VMAX = 29;          // m/s, about 105 km/h: a Willys MB's top speed on the
 const VREV = 6;           // m/s in reverse
 const ROW = 2.5;          // rows of the ground mesh along the line (world/chunk.js ROW_STEP)
 const EDGE = TERRAIN_HALF_W - 160;
-const START = { z: START_Z + 22, d: 21.5 };   // beside the engine, in the wheat of the opening, the poplar lane to the right
+const START = { z: START_Z + 22, d: 68 };   // beside the engine, in the wheat of the opening, the poplar lane to the right
 const CAMERAS = [
   { name: 'Chase', back: 7.4, up: 2.3, aimUp: 1.15, ahead: 5, fov: 50, near: 0.25 },
   { name: 'Close chase', back: 4.8, up: 1.55, aimUp: 1.0, ahead: 7, fov: 56, near: 0.2 },
   { name: 'Driver\'s seat', seat: true, fov: 68, near: 0.04 },
   { name: 'Roadside', roadside: true, fov: 32, near: 0.3 },
   { name: 'High', back: 17, up: 7, aimUp: 0.8, ahead: 3, fov: 42, near: 0.5 },
+  { name: 'Field track', field: true, fov: 47, near: .115 },
 ];
-const HINT = 'W / S or ↑ ↓ drive · A / D steer · Space brake · V camera · B / T next viaduct / tunnel · R back to the line · drag to look · J ride the train · ? keys';
-const DRIVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyV', 'KeyR', 'KeyB', 'KeyT']);
+const HINT = 'W / S drive · A / D steer · Space brake · R Jeep to start · Shift+R restart all · Drag to look · V camera · F frame · F2 developer · K lightning · N rain · H photo · M sound · ? keys';
+const DRIVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyV', 'KeyR']);
 
 const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
@@ -52,12 +58,15 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   const box = new THREE.Box3().setFromObject(model);
   model.position.y -= box.min.y;          // tyres on the ground, whatever the file says
   model.updateMatrixWorld(true);
-  const lenses = [];
+  const rear=new Set(), lenses = []; let braking=false;
   model.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = true;
     o.receiveShadow = true;
+    o.material = Array.isArray(o.material)?o.material.map(finish):finish(o.material);
+    if(o.material.transparent) o.castShadow=false;
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if(/lamp_red/i.test(m.name)){m.emissive.set(0xff240b);rear.add(m);}
       if (/lamp_lens|lens/i.test(m.name) && m.emissive) { m.emissive.set(0xffd9a0); m.emissiveIntensity = 0; lenses.push(m); }
     }
   });
@@ -65,6 +74,8 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   const R = spec.wheel_radius ?? 0.358;
   const tmp = new THREE.Vector3();
   const wheels = [];
+  const clay=mudSystem(scene,terrain);
+  let resistance=0;
   for (const key of ['FL', 'FR', 'RL', 'RR']) {
     const node = model.getObjectByName(`Wheel_${key}`);
     if (!node) throw new Error(`jeep.glb has no node Wheel_${key}`);
@@ -98,7 +109,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   // ------------------------------------------------------------------ the ground, as the ride draws it
   const heights = new Map();
   function vertexHeight(zr, i, cx) {
-    const key = Math.round(zr * 2) * 512 + i;
+    const key = Math.round(zr * 12) * 1024 + i;
     let h = heights.get(key);
     if (h === undefined) {
       if (heights.size > 30000) heights.clear();
@@ -117,8 +128,22 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
     return lerp(vertexHeight(zr, lo, cx), vertexHeight(zr, hi, cx), (d - COLUMNS[lo]) / (COLUMNS[hi] - COLUMNS[lo]));
   }
   function meshHeight(x, z) {
-    const za = Math.floor(z / ROW) * ROW;
-    return lerp(rowHeight(za, x), rowHeight(za + ROW, x), (z - za) / ROW);
+    const dense=z>=1545&&z<2110&&Math.abs(x-track.X(z)-68)<5.98;
+    const stride=dense?((globalThis.jeepProfile==='phone'&&globalThis.jeepFast===true)?1/6:1/12):ROW;
+    const za=Math.floor(z/stride)*stride;
+    const t=(z-za)/stride;
+    if(z>1545 && z<2110){
+      const a=track.X(za),b=track.X(za+stride),d=x-lerp(a,b,t);
+      if(d>62 && d<74){
+        let l=0,r=COLUMNS.length-1;
+        while(r-l>1){const m=(l+r)>>1;if(COLUMNS[m]<=d)l=m;else r=m;}
+        const u=(d-COLUMNS[l])/(COLUMNS[r]-COLUMNS[l]);
+        const h10=vertexHeight(za,r,a),h01=vertexHeight(za+stride,l,b);
+        return u+t<=1?(1-u-t)*vertexHeight(za,l,a)+t*h01+u*h10:
+          (u+t-1)*vertexHeight(za+stride,r,b)+(1-u)*h01+(1-t)*h10;
+      }
+    }
+    return lerp(rowHeight(za,x),rowHeight(za+stride,x),t);
   }
 
   /** What a tyre at (x, z) stands on. `refY` (about where the jeep is now) tells a viaduct deck from the valley under it. */
@@ -156,7 +181,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   let cruise = null;            // the train's speed before it slowed for the jeep
   const held = new Set();
   const look = { yaw: 0, pitch: 0, idle: 9 };
-  let camIndex = 0;
+  let camIndex = CAMERAS.findIndex(c=>c.field), reveal=0, parked=false;
   const cam = { pos: new THREE.Vector3(), yaw: 0, spot: null };
 
   const fwd = (yaw, out = new THREE.Vector3()) => out.set(Math.sin(yaw), 0, Math.cos(yaw));
@@ -175,16 +200,31 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
     car.z = z;
     car.x = track.X(z) + d * Math.sqrt(1 + s * s);
     car.yaw = yaw ?? Math.atan2(s, 1);
-    car.v = 0; car.vy = 0; car.steer = 0; car.pitch = 0; car.roll = 0; car.air = false;
+    resistance=0;car.v = 0; car.vy = 0; car.steer = 0; car.pitch = 0; car.roll = 0; car.air = false;
     const g = surface(car.x, car.z, track.Y(z) + 1);
     car.y = g.y; car.kind = g.kind; car.d = g.d;
-    placed = true;
+    parked=false; reveal=0; placed = true;
     snap = true;
-    cam.spot = null;
-    look.yaw = look.pitch = 0;
+    resetOrbit();
   }
 
-  function backToLine() {
+  let openingZ=null;
+    function placeOnStartLane(z) {
+      openingZ ??= z;
+      placeAt(z,laneD(z)/Math.hypot(1,track.slopeX(z)),Math.atan2(track.X(z+10)+laneD(z+10)-track.X(z)-laneD(z),10));
+    }
+    function returnJeep() {
+      const orbit={...look};
+      held.clear(); forced=null; dragging=false;
+      placeOnStartLane(openingZ ?? START.z);
+      Object.assign(look,orbit);
+      car.water=car.scrape=0;
+      state.jumped=true; waitFor=10;
+      streamer.setFocus(car.z,track.zOfS(state.sFront));
+      showHud(CAMERAS[camIndex].name);
+    }
+    function backToLine() {
+    if(car.z>1550 && car.z<2100) return placeAt(car.z,laneD(car.z)/Math.hypot(1,track.slopeX(car.z)),Math.atan2(track.X(car.z+10)+laneD(car.z+10)-track.X(car.z)-laneD(car.z),10));
     const line = terrain.lineStateAt(car.z);
     placeAt(car.z, line.bridge || line.tunnel ? 0 : 4.7);   // on a deck or in a bore: between the rails
   }
@@ -230,7 +270,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
       padReset = back;
       const lx = pad.axes[2] ?? 0, ly = pad.axes[3] ?? 0;
       if (Math.abs(lx) > 0.15 || Math.abs(ly) > 0.15) {
-        look.yaw = -lx * 2.2; look.pitch = clamp(-ly * 0.6, -0.3, 0.7); look.idle = 0;
+        look.yaw = -lx * 2.2; look.pitch = clamp(-ly * 0.6, -0.3, 0.7); look.idle = 0; look.manual=true;
       }
     }
     return { throttle, steer, brake };
@@ -238,45 +278,66 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
 
   function nextCamera() {
     camIndex = (camIndex + 1) % CAMERAS.length;
-    snap = true; cam.spot = null;
-    look.yaw = look.pitch = 0;
+    resetOrbit();
     showHud(CAMERAS[camIndex].name);
   }
 
   addEventListener('keydown', (e) => {
+    if(e.target===document.getElementById('gl-dev') && ['ArrowLeft','ArrowRight','ArrowDown','ArrowUp','Space','Enter'].includes(e.code))return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'KeyJ') {
-      if (!e.repeat) { if (active) leave(); else enter(); }
-      e.stopImmediatePropagation(); e.preventDefault();
-      return;
-    }
     if (!active) return;
     modules.audio?.start?.();
     if (DRIVE_KEYS.has(e.code)) {
       held.add(e.code);
       if (!e.repeat && e.code === 'KeyV') nextCamera();
-      if (!e.repeat && e.code === 'KeyR') backToLine();
-      if (!e.repeat && e.code === 'KeyB') goTo('viaduct');
-      if (!e.repeat && e.code === 'KeyT') goTo('tunnel');
+      if (!e.repeat && e.code === 'KeyR') {
+        if(e.shiftKey) { held.clear(); document.exitPointerLock?.(); window.location.reload(); }
+        else returnJeep();
+      }
+
       e.stopImmediatePropagation(); e.preventDefault();
       return;
     }
-    // The ride's own cameras take over again; the key goes on to the ride.
-    if (/^Digit[1-5]$/.test(e.code) || e.code === 'KeyC') leave();
+
   }, true);
   addEventListener('keyup', (e) => held.delete(e.code), true);
   addEventListener('blur', () => held.clear());
 
   let dragging = false;
-  addEventListener('pointerdown', (e) => { if (active && e.button === 0) dragging = true; }, true);
-  addEventListener('pointerup', () => { dragging = false; });
+  addEventListener('pointerdown', (e) => { if (active && e.button === 0 && e.target!==document.getElementById('gl-dev')) { dragging=true; if(e.target===window.__ride?.renderer?.domElement && e.isTrusted)e.target.setPointerCapture?.(e.pointerId); } }, true);
+  function resetOrbit(){
+    look.yaw=look.pitch=0;look.manual=false;look.radius=0;
+    cam.spot=null;snap=true;reveal=0;parked=false;
+  }
+  function release(){dragging=false}
+  for(const name of ['pointerup','pointercancel','blur','lostpointercapture'])addEventListener(name,release,true);
+  addEventListener('wheel',e=>{
+    if(!active||e.ctrlKey||e.metaKey||(e.target!==window.__ride?.renderer?.domElement&&e.target!==document.body))return;
+    if(e.target===document.getElementById('gl-dev'))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const m=CAMERAS[camIndex],k=Math.exp(clamp(e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?innerHeight:1),-400,400)*.00135);
+    if(!m.back){
+      const f=window.jeepFrame;
+      f.lenses[m.name]=clamp((f.lenses[m.name]??(m.field?f.lens:18/(Math.tan(m.fov*Math.PI/360)*16/9)))/k,10,160);
+    }else{
+      look.radius=clamp((look.radius||Math.hypot(m.back,m.up-m.aimUp))*k,2.55,42);
+      look.manual=true;
+    }
+  },{capture:true,passive:false});
   addEventListener('pointermove', (e) => {
     if (!active) return;
     const locked = !!document.pointerLockElement;
     if (!dragging && !locked) return;
-    look.yaw -= e.movementX * 0.0042;
-    look.pitch = clamp(look.pitch - e.movementY * 0.003, -0.35, 0.75);
-    look.idle = locked ? -1e9 : 0;   // a captured mouse holds the view where it is put
+    if(!e.movementX&&!e.movementY)return;
+    const m=CAMERAS[camIndex];
+    if(m.field||m.roadside){camIndex=0;resetOrbit();showHud('Chase')}
+    const seat=CAMERAS[camIndex].seat;
+    const step=.0045*knobs.tumbleSpeed.value;
+    look.yaw-=e.movementX*step*(seat||!knobs.flipX.value?1:-1);
+    const lensMode=CAMERAS[camIndex];
+    const base=seat?0:Math.atan2(lensMode.up-lensMode.aimUp,lensMode.back);
+    look.pitch=clamp(look.pitch+e.movementY*step*(seat||knobs.flipY.value?-1:1),seat?-1.35:-.32-base,seat?1.35:1.51-base);
+    look.manual=true;
   });
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) look.idle = 0; });
 
@@ -285,7 +346,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   const style = document.createElement('style');
   // In the jeep the ride's own train gauge and camera hints step aside; the jeep's speed takes the gauge's corner.
   style.textContent = `
-    body.driving #hud, body.driving #gl-cabkey, body.driving .gl-speed { display: none !important; }
+    body.driving #gl-hud, body.driving #hud, body.driving #gl-cabkey, body.driving .gl-speed { display: none !important; }
     body.director #drive-hud, body.photo #drive-hud { display: none; }
     #drive-hud { position: fixed; right: var(--gl-edge, 22px); bottom: var(--gl-edge, 18px); z-index: 30; pointer-events: none;
       color: #f6ecd8; text-align: right; font: 400 13px/1.45 var(--gl-sans, system-ui, sans-serif);
@@ -324,7 +385,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
 
     // Along the jeep: engine, brakes, the slope, rolling, air, water.
     let push = 0;
-    const th = inp.throttle;
+    const th = inp.throttle; car.pedal=th; car.braking=inp.brake;
     if (!car.air) {
       if (th > 0) push = car.v < -0.3 ? 9 * th : th * 4.4 * Math.max(0.07, 1 - car.v / VMAX);
       else if (th < 0) push = car.v > 0.3 ? 9 * th : th * 3.2 * Math.max(0, 1 - -car.v / VREV);
@@ -337,6 +398,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
     if (inp.brake && !car.air) drag += 8;
     if (car.water > 0.12) drag += Math.min(1.4, car.water) * 6 + 0.4 * speed;
     if (car.scrape > 0) drag += 4;
+    if(!car.air)drag+=resistance;
     if (car.air) drag = 0.0017 * car.v * car.v;
     car.v = Math.sign(car.v) * Math.max(0, Math.abs(car.v) - drag * dt);
 
@@ -376,12 +438,13 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
 
     // The four tyres on the ground: height, pitch and roll of the body, each wheel's own travel.
     const yFront = [], yRear = [], yLeft = [], yRight = [];
-    let water = 0, onTrack = 0, kind = here.kind;
+    let water = 0, onTrack = 0, kind = here.kind, churn=0;
     for (const w of wheels) {
       const p = toWorld(w.at.x, 0, w.at.z, tmp);
       const g = surface(p.x, p.z, car.y);
       w.ground = g.y;
       w.kind = g.kind;
+      churn+=clay.wheel(w,p,car,run,inp.brake);
       (w.front ? yFront : yRear).push(g.y);
       (w.key[1] === 'L' ? yLeft : yRight).push(g.y);
       water = Math.max(water, g.water);
@@ -389,6 +452,23 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
       if (g.kind === 'deck' || g.kind === 'bore') kind = g.kind;
     }
     car.water = water;
+    // Each contacting tyre contributes a quarter of the distance, including in reverse.
+    if(!car.air && Math.abs(run)>1e-7 && knobs.pickup.value>0){
+      const rain=window.jeepWeather?.visible?Math.min(1,knobs.shower.value):0;
+      const travel=Math.abs(run)*.25*knobs.pickup.value;
+      let load=0, moisture=0;
+      for(const wheel of wheels){
+        if(wheel.kind!=='ground')continue;
+        const soil=Math.max(0,Math.min(1,wheel.mud||0));
+        const pool=Math.min(1,(wheel.pool||0)*32);
+        load+=travel*(.00085+.0018*rain+.033*soil+.019*pool);
+        moisture+=travel*(.008*rain+.032*soil+.126*pool);
+      }
+      const k=knobs.grime, wet=knobs.wetClay;
+      if(load>0)k.value+=(3-k.value)*(-Math.expm1(-load));
+      if(moisture>0)wet.value+=(1-wet.value)*(-Math.expm1(-moisture));
+    }
+    resistance+=(churn*.25*(.43+.036*Math.min(speed,14))-resistance)*(1-Math.exp(-dt*12));
     car.kind = onTrack >= 2 ? 'track' : kind;
     const avg = (a) => (a[0] + a[1]) / 2;
     const tp = Math.atan2(avg(yFront) - avg(yRear), WB);
@@ -433,10 +513,10 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   const target = new THREE.Vector3(), want = new THREE.Vector3(), f = new THREE.Vector3(), l = new THREE.Vector3();
   function aimCamera(dt, originZ) {
     const mode = CAMERAS[camIndex];
-    if (look.idle >= 0) {
-      look.idle += dt;
-      if (look.idle > 1.6) { const k = 1 - Math.exp(-dt * 2); look.yaw -= look.yaw * k; look.pitch -= look.pitch * k; }
-    }
+    if(camIndex!==0){reveal=0;parked=false;}
+    if(Math.abs(car.v)>.2 || dragging || Math.abs(look.yaw)>.001) parked=false;
+    if(!parked) reveal*=Math.exp(-dt*2.35);
+
     const follow = 1 - Math.exp(-dt * (Math.abs(car.v) > 1 ? 3.2 : 1.2));
     const heading = car.v < -0.5 ? car.yaw : car.yaw;   // stays behind even when reversing
     cam.yaw = snap ? heading : cam.yaw + angleTo(cam.yaw, heading) * follow;
@@ -447,6 +527,11 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
       const pitch = car.pitch + look.pitch * 0.6 - 0.05;
       target.set(want.x + f.x * 20 * Math.cos(pitch), want.y + Math.sin(pitch) * 20, want.z + f.z * 20 * Math.cos(pitch));
       cam.pos.copy(want);
+     } else if(mode.field){
+      fwd(car.yaw,f);
+      cam.pos.set(car.x+f.x*2.18,car.y+knobs.height.value+car.pitch*1.22,car.z+f.z*2.18);
+      fwd(car.yaw+look.yaw+.061/(1+car.v*car.v*.045),f);
+      target.set(cam.pos.x+f.x*23,cam.pos.y+23*Math.tan(car.pitch*.34+look.pitch*.75-.024),cam.pos.z+f.z*23);
     } else if (mode.roadside) {
       // A camera on a tripod by the way ahead: it pans as the jeep goes by, then moves on ahead again.
       fwd(car.yaw, f); left(car.yaw, l);
@@ -469,15 +554,21 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
       }
       cam.pos.copy(cam.spot);
       target.set(car.x, car.y + 0.95, car.z);
+    } else if(look.manual){
+      const az=car.yaw+look.yaw, el=clamp(Math.atan2(mode.up-mode.aimUp,mode.back)+look.pitch,-.32,1.51);
+      const r=look.radius||Math.hypot(mode.back,mode.up-mode.aimUp);
+      target.set(car.x,car.y+mode.aimUp,car.z);
+      cam.pos.set(car.x-Math.sin(az)*r*Math.cos(el),target.y+r*Math.sin(el),car.z-Math.cos(az)*r*Math.cos(el));
     } else {
-      const yaw = cam.yaw + look.yaw;
+      const yaw = cam.yaw + look.yaw + .27*reveal;
       fwd(yaw, f);
-      const back = mode.back * (1 - 0.25 * Math.max(0, look.pitch));
-      want.set(car.x - f.x * back, car.y + mode.up + look.pitch * mode.back * 0.8, car.z - f.z * back);
+      const back = (mode.back-1.42*reveal) * (1 - 0.25 * Math.max(0, look.pitch));
+      want.set(car.x - f.x * back, car.y + mode.up - .62*reveal + look.pitch * mode.back * 0.8, car.z - f.z * back);
       if (snap) cam.pos.copy(want);
       else cam.pos.lerp(want, 1 - Math.exp(-dt * 9));
       fwd(car.yaw, f);
-      target.set(car.x + f.x * mode.ahead, car.y + mode.aimUp, car.z + f.z * mode.ahead);
+      const ahead=mode.ahead*(1-.54*reveal);
+      target.set(car.x + f.x * ahead, car.y + mode.aimUp-.045*reveal, car.z + f.z * ahead);
     }
     // never under the ground, nor through a bore's roof
     const g = surface(cam.pos.x, cam.pos.z, car.y + 1);
@@ -492,8 +583,21 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
     camera.up.set(0, 1, 0);
     camera.lookAt(target.x, target.y, target.z - originZ);
     if (mode.seat) camera.rotateZ(-car.roll * 0.8);
-    if (Math.abs(camera.fov - mode.fov) > 0.01 || Math.abs(camera.near - mode.near) > 1e-4) {
-      camera.fov = mode.fov;
+    if(mode.field){
+      const road=Math.min(1,Math.abs(car.v)*.11);
+      camera.rotateZ(knobs.shake.value*(-.215*car.roll+.0024*road*Math.sin(state.time*4.2)));
+      camera.rotateX(knobs.shake.value*.0016*road*Math.sin(state.time*8.2));
+    }
+    camera.rotateY(knobs.pan.value*Math.PI/180);camera.rotateX(knobs.tilt.value*Math.PI/180);camera.rotateZ(knobs.roll.value*Math.PI/180);
+    const frameLens=window.jeepFrame;
+    const standard=mode.field?frameLens.lens:18/(Math.tan(mode.fov*Math.PI/360)*16/9);
+    const focal=frameLens.lenses[mode.name]??standard;
+    frameLens.current=focal;
+    const tangent=18/focal;
+    const vfov=360/Math.PI*Math.atan(tangent/camera.aspect);
+    window.jeepFrame.verticalFov=vfov;
+    if (Math.abs(camera.fov - vfov) > 0.01 || Math.abs(camera.near - mode.near) > 1e-4) {
+      camera.fov = vfov;
       camera.near = mode.near;
       camera.updateProjectionMatrix();
       return true;
@@ -505,11 +609,11 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   function enter({ fresh = false } = {}) {
     if (active) return;
     const trainZ = track.zOfS(state.sFront);   // the engine's front (the train may not be placed yet at start)
-    if (fresh || !placed) placeAt(START.z + (trainZ - START_Z), START.d);
+    if (fresh || !placed) placeOnStartLane(START.z + (trainZ - START_Z));
     else if (Math.abs(car.z - trainZ) > 1800) placeAt(trainZ + 22, 8);
     active = true;
     origin.release(jeep);
-    jeep.visible = true;
+    jeep.visible = true; if(fresh && camIndex===0){reveal=1;parked=true;}
     snap = true;
     state.jumped = true;
     document.body.classList.add('driving');
@@ -520,6 +624,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
   function leave() {
     if (!active) return;
     active = false;
+    lightPower.value=0;footprint.value.y=-10000;
     origin.anchor(jeep, car.z);   // parked where it was left, seen from the train as it goes by
     held.clear();
     document.body.classList.remove('driving');
@@ -527,14 +632,48 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
     onLeave?.();
   }
 
-  const api = {
+  const api = { meshHeight,
     get active() { return active; },
+    acoustics(){
+      const brush=[0,0],soil=[0,0],water=[0,0],hits=[0,0];
+      for(const w of wheels){
+        const i=w.at.x>0?0:1;
+        hits[i]+=w.impacts||0;soil[i]+=(w.mud||0)*.5;water[i]=Math.max(water[i],w.pool||0);
+        if(!car.air&&w.kind==='ground'&&w.front){
+          const p=toWorld(w.at.x*1.24,0,w.at.z,tmp);
+          const edge=Math.abs(p.x-track.X(p.z)-laneD(p.z)-.108*Math.sin(p.z*.191)-.049*Math.sin(p.z*.53));
+          const crop=terrain.fieldAt(p.x,p.z).kind;
+          const amount=crop===0?1:crop===4||crop===5?.64:crop===1?.4:0;
+          const lane=p.z>1545&&p.z<2110;
+          brush[i]=lane?Math.max(.23*clamp((edge-1.08)/1.44,0,1),amount*clamp((edge-2.8)/1.03,0,1)):amount;
+          if(Math.abs(car.d)<4)brush[i]=0;
+        }
+      }
+      return {x:car.x,y:car.y,z:car.z,v:car.v,yaw:car.yaw,air:car.air,pedal:car.pedal||0,brake:!!car.braking,
+        brush,soil,water,hits,seat:!!CAMERAS[camIndex].seat};
+    },
     get z() { return car.z; },
     enter, leave,
     toggle() { if (active) leave(); else enter(); },
     /** For tools: { throttle -1..1, steer -1..1 (left +), brake } held until set again; null gives the keys back. */
     setInput(input) { forced = input ? { throttle: input.throttle ?? 0, steer: input.steer ?? 0, brake: !!input.brake } : null; },
-    camera(name) { const i = CAMERAS.findIndex((c) => c.name.toLowerCase().startsWith(String(name).toLowerCase())); if (i >= 0) { camIndex = i; snap = true; cam.spot = null; } return CAMERAS[camIndex].name; },
+    camera(name) {
+      const i=CAMERAS.findIndex(c=>c.name.toLowerCase().startsWith(String(name).toLowerCase()));
+      if(i>=0){camIndex=i;resetOrbit();showHud(CAMERAS[i].name)}
+      return CAMERAS[camIndex].name;
+    },
+    framing(){
+      const spot=cam.spot?[cam.spot.x-car.x,cam.spot.y-car.y,cam.spot.z-car.z]:null;
+      return {yaw:look.yaw,pitch:look.pitch,radius:look.radius||0,manual:!!look.manual,spot};
+    },
+    restoreFraming(o){
+      resetOrbit();
+      if(!o)return;
+      Object.assign(look,{yaw:o.yaw,pitch:o.pitch,radius:o.radius,manual:o.manual});
+      if(CAMERAS[camIndex].roadside&&o.spot){
+        cam.spot=new THREE.Vector3(car.x+o.spot[0],car.y+o.spot[1],car.z+o.spot[2]);snap=false;
+      }
+    },
     place({ z = car.z, d = 4.7, yaw = null, at = null, before = 70 } = {}) { if (at) return goTo(at, before); placeAt(z, d, yaw); return true; },
     isReady(behind = 300, ahead = 800) { return streamer.isReady(car.z, behind, ahead); },
     state: () => ({
@@ -552,7 +691,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
         if (streamer.isReady(car.z, 150, 400)) waitFor = 0;
       }
       if (dt > 0 && waitFor <= 0) {
-        const inp = readInput();
+        const inp = readInput(); braking = inp.brake || (inp.throttle<0 && car.v>0);
         const n = Math.max(1, Math.ceil(dt / (1 / 120)));
         for (let i = 0; i < n; i++) physics(dt / n, inp);
         minded(dt, trainZ);
@@ -564,7 +703,7 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
 
     /** Called by main.js's step() instead of the ride's cameraman. Places the jeep and the camera. */
     frame(dt, originZ) {
-      jeep.position.set(car.x, car.y, car.z - originZ);
+      jeep.position.set(car.x, car.y, car.z - originZ);knobs.vehicleY.value=car.y;
       jeep.rotation.set(-car.pitch, car.yaw, car.roll);
       const along = (w) => w.at.z * Math.tan(car.pitch) + w.at.x * Math.tan(car.roll);
       for (const w of wheels) {
@@ -580,18 +719,24 @@ export async function createDrive({ scene, camera, world, consist, origin, strea
         wheelNode.quaternion.copy(wheelRest).premultiply(turnQ);
       }
       // Tell the grass where the body and the tyres are (it reads this when it updates, later in the same frame).
-      trample.on = true;
+      clay.frame(dt,originZ,resistance);trample.on = true;
       trample.x = car.x; trample.y = car.y; trample.z = car.z; trample.yaw = car.yaw; trample.v = car.v; trample.air = car.air;
       wheels.forEach((w, i) => {
         toWorld(w.at.x, 0, w.at.z, trample.wheels[i]);
         trample.press[i] = !car.air && w.kind === 'ground';
       });
-      const lamps = tod?.params?.lamps ?? 0;
+      const lamps = Math.max(tod?.params?.lamps ?? 0,car.kind==='bore'?1:0);
+      for(const m of rear)m.emissiveIntensity=braking?3.5:lamps*.76;
+      footprint.value.copy(jeep.position);
+      wheelHalf.value.set(TRACK*.5,0,WB*.5);
+      front.value.set(0,.91,1.25).applyQuaternion(jeep.quaternion).add(jeep.position);
+      axis.value.set(0,-.056,1).normalize().applyQuaternion(jeep.quaternion);
+      lightPower.value += (lamps-lightPower.value)*(1-Math.exp(-dt*12));
       for (const m of lenses) m.emissiveIntensity = lamps * 6;
       return aimCamera(dt, originZ);
     },
   };
   window.__ride.drive = api;
-  if (params.get('drive') !== '0') enter({ fresh: true });
+  enter({ fresh: true });
   return api;
 }

@@ -11,6 +11,8 @@ import {
   cameraNear, cameraFar, perspectiveDepthToViewZ, texture, texture3D, varying, screenUV, exp,
   sin, cos, dot, normalize, max, mix, pow, smoothstep, saturate, select, clamp, floor, mod, sqrt, length,
 } from 'three/tsl';
+import {cloudShade} from '../render/lane.js';
+import {flash,impact} from '../render/squallLight.js';
 import { ATLAS_COLS } from './puff-atlas.js';
 import { FIELD_RANGE } from './field.js';
 
@@ -282,7 +284,13 @@ export function createSmokeRender({ capacity, atlas, noise3d, field, sceneDepth,
   const mouth = uniforms.portal.mul(intoMouth.mul(0.85).add(0.15)).mul(edge.mul(0.7).add(0.15))
     .mul(float(1).sub(coverage.mul(0.82))).mul(back.mul(0.7).add(0.3)).mul(float(1).sub(soot.mul(1.1)).max(0));
 
-  const sunlit = daylight.mul(daylight);
+  const shade=cloudShade().toVar();
+  const sunlit=daylight.mul(daylight).mul(shade.mul(.88).oneMinus());
+  const cold=mix(vec3(1),vec3(.61,.78,1.09),shade);
+  const flashDir=impact.sub(positionWorld);
+  const electric=vec3(.4,.58,1).mul(flash).mul(daylight).mul(open)
+    .mul(saturate(dot(body,normalize(flashDir))).mul(.63).add(crown.mul(.52)).add(.19))
+    .mul(smoothstep(45,340,length(flashDir)).oneMinus());
   // Deep in the heart seen against the sun the cards' own creases are mostly quietened: at full strength
   // their rims show as a net of pale lines inside what should be one dark mass.
   const quiet = deep.mul(against).mul(0.5);
@@ -290,7 +298,7 @@ export function createSmokeRender({ capacity, atlas, noise3d, field, sceneDepth,
   const boreFill = mix(vec3(0.55, 0.74, 1.06), vec3(1), daylight);
   const lit = albedo.mul(direct.mul(sunlit).mul(lining.mul(0.3).add(0.8))
     // The shaded side keeps its billows too: lit by the sky alone it must not go flat.
-    .add(fill.mul(boreFill).mul(daylight.mul(0.86).add(0.14))
+    .add(fill.mul(cold).mul(boreFill).mul(daylight.mul(0.86).add(0.14))
       .mul(relief.mul(0.55).sub(cleft.mul(0.26)).mul(float(1).sub(shadow)).add(1))))
     .mul(heart).mul(mix(creases, float(1), quiet)).mul(relief.mul(0.26).sub(cleft.mul(0.15)).add(1.03))
     .add(rim.mul(sunlit).mul(float(1).sub(soot.mul(0.5))))
@@ -300,7 +308,7 @@ export function createSmokeRender({ capacity, atlas, noise3d, field, sceneDepth,
     .add(uniforms.sun.mul(thickness.mul(0.03)).mul(shadow).mul(sunlit));
   // As it disperses the steam turns mottled, thicker threads and thinner ones.
   const mottle = drawn.r.sub(0.5).mul(0.3).add(fine.b.sub(0.5).mul(0.2)).mul(breakUp).add(1);
-  const hazed = mix(vFog.rgb, lit.mul(mottle), vFog.a);
+  const hazed=mix(vFog.rgb,lit.mul(mix(vec3(1),vec3(.55,.72,.95),shade.mul(daylight))).add(albedo.mul(electric)).mul(mottle),vFog.a);
 
   const sceneZ = perspectiveDepthToViewZ(sceneDepth.r, cameraNear, cameraFar);
   const soft = saturate(positionView.z.sub(sceneZ).div(vParam.y));
