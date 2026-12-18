@@ -10,7 +10,7 @@ It is built on **[Golden Line](https://github.com/StarKnightt/golden-line)** by 
 
 ## Read it as three steps
 
-The history has three commits, so you can see exactly what was added to what:
+The first three commits are the three steps, so you can see exactly what was added to what:
 
 | Commit | What it adds |
 |---|---|
@@ -19,12 +19,12 @@ The history has three commits, so you can see exactly what was added to what:
 | 3 · **Light Through the Storm** | The field track, rain, mud, the storm sky, pines, lighting, sound and the F2 panel. |
 
 ```sh
-git log --stat                 # the three steps
-git diff HEAD~2 HEAD~1 -- src  # what drive mode changed in Golden Line
-git diff HEAD~1 HEAD -- src    # what Light Through the Storm changed
+git log --stat                   # the steps
+git diff 7655d68 11593e5 -- src  # what drive mode changed in Golden Line
+git diff 11593e5 c72b84a -- src  # what Light Through the Storm changed
 ```
 
-Each commit's root `index.html` is that step's playable build, so you can open any of them with a double click.
+Each commit's root `index.html` is that step's playable build, so you can open any of them with a double click. A later commit made the added code MIT and corrected this README; the game in it is the same.
 
 ## Recommended setup
 
@@ -40,17 +40,17 @@ The game only runs on **WebGPU**. On desktop there is no WebGL fallback.
 
 The game picks a resolution for your screen (*Auto*). Auto renders at up to 1.75× your window for a sharper picture, which costs frame rate. These numbers were measured in Chrome in a 1920 × 1080 window on an NVIDIA GeForce RTX 5080, driving in the chase camera (two test sessions, so each is a range):
 
-| F2 → Resolution | Renders at | Frame rate |
+| F2 → Camera → Resolution | Renders at | Frame rate |
 |---|---|---|
 | 1080p | 1920 × 1080 | 34–43 fps |
 | 1440p (2K) | 2560 × 1440 | 26–32 fps |
 | 4K | 3840 × 2160 | 17–20 fps |
 | Auto (default) | 3360 × 1890 (1.75× a 1080p window) | 20–23 fps |
 
-- **For smooth driving**, press **F2 → Resolution → 1080p**. Your browser remembers the choice.
+- **For smooth driving**, press **F2 → Camera → Resolution → 1080p**. Your browser remembers the choice.
 - **Resolution matters most.** Pressing **U** turns off the live screen-space light (GI and AO), but it gains only a little: at 1080p it ran at 36 fps with it off against 34 fps with it on, measured back to back on the same PC. It's worth trying on a slower card. To start with it off, add `?gi=0` to the address.
 - **F8** shows the frame rate.
-- **For stills**, use 1440p or 4K, or *F2 → Save 4K PNG*.
+- **For stills**, use 1440p or 4K, or *F2 → Passes → Save 4K PNG*.
 
 ## Controls
 
@@ -102,9 +102,11 @@ pnpm build   # rebuilds the single-file index.html at the root
 
 ## Licence
 
-**Not open source.** You may read, run, change and share it for learning and other non-commercial purposes. Commercial use of the Light Through the Storm parts needs permission: contact @TheRealTheoBod on X (https://x.com/TheRealTheoBod).
+**The code is open source (MIT):** Golden Line's code and everything this project adds to it. Use it for anything, and keep the copyright notices.
 
-Golden Line's own code stays MIT for everyone. See [LICENSE.md](LICENSE.md) for which licence covers what.
+**The art is not:** the Jeep model, the storm sky, the loading still and the environment previews are CC BY-NC 4.0. You may share them with credit, but not use them commercially. For that, contact @TheRealTheoBod on X (https://x.com/TheRealTheoBod).
+
+See [LICENSE.md](LICENSE.md) for which licence covers what.
 
 ## Credits
 
